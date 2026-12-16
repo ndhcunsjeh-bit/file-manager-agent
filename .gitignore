@@ -1,0 +1,73 @@
+# Python 虚拟环境
+.venv/
+venv/
+ENV/
+env/
+env.bak/
+venv.bak/
+
+# Python 字节码与缓存
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# 构建与打包产物
+build/
+dist/
+out/
+*.egg-info/
+.eggs/
+*.spec
+Output/
+
+# 测试与覆盖率
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+nosetests.xml
+coverage.xml
+
+# 本地数据库与用户数据（工作区归档、隔离区、索引库）
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+.kegui/
+课程归档/
+
+# 日志
+*.log
+logs/
+log/
+
+# 密钥与本地配置：严禁入库
+.env
+.env.*
+*.env
+secrets.*
+credentials*
+*.pem
+*.key
+*_rsa
+*_rsa.pub
+
+# PyInstaller / Inno Setup 中间产物
+*.manifest
+*.idx
+*.bin
+
+# IDE 与编辑器
+.idea/
+.vscode/
+*.swp
+*~
+
+# 操作系统
+Thumbs.db
+desktop.ini
+.DS_Store
