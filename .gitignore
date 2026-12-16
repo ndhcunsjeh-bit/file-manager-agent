@@ -37,7 +37,7 @@ coverage.xml
 *.db-journal
 *.sqlite
 *.sqlite3
-.kegui/
+.file_manager/
 课程归档/
 
 # 日志
