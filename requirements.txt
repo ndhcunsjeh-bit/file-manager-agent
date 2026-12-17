@@ -1,0 +1,3 @@
+# 安装：python -m pip install -e ".[dev]"
+# 已在本机 Python 3.12 验证的完整依赖（含测试/构建工具）见 requirements.lock.txt。
+# 运行与开发依赖的版本范围定义在 pyproject.toml。

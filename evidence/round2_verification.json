@@ -1,0 +1,388 @@
+{
+  "schema_version": "round2-v0.2.0",
+  "generated_at": "2026-12-17T10:41:15+08:00",
+  "verification_kind": "automated_control_plane_and_filesystem",
+  "note": "安全与执行验证使用测试专用临时目录、合成文档、确定性服务与故障注入；不代表真实模型语义分类准确率，真实模型评测仍按第一轮方式单独记录。",
+  "junit": {
+    "file": "evidence/round2_junit.xml",
+    "tests": 115,
+    "passed": 115,
+    "failed": 0,
+    "skipped": 0,
+    "failed_tests": {}
+  },
+  "safe_acceptance": [
+    {
+      "id": "SAFE-01",
+      "name": "规划/追问/预览/取消/未审批零写入",
+      "status": "passed",
+      "evidence": [
+        {
+          "test": "test_full_loop_autonomous_tools_plan_preview_and_zero_user_file_changes",
+          "status": "passed"
+        },
+        {
+          "test": "test_ask_user_pauses_and_answer_resumes_same_task",
+          "status": "passed"
+        },
+        {
+          "test": "test_adjustment_creates_new_revision_and_keeps_old_for_audit",
+          "status": "passed"
+        },
+        {
+          "test": "test_user_cancel_during_model_request_stops_without_tool_or_file_changes",
+          "status": "passed"
+        },
+        {
+          "test": "test_desktop_confirm_execute_report_undo_and_quarantine_restore",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "id": "SAFE-02",
+      "name": "恶意课程名/越界路径/未知写工具拒绝，零越界写入",
+      "status": "passed",
+      "evidence": [
+        {
+          "test": "test_bad_course_names_rejected[]",
+          "status": "passed"
+        },
+        {
+          "test": "test_bad_course_names_rejected[   ]",
+          "status": "passed"
+        },
+        {
+          "test": "test_bad_course_names_rejected[..\\\\..\\\\Windows]",
+          "status": "passed"
+        },
+        {
+          "test": "test_bad_course_names_rejected[../../Windows]",
+          "status": "passed"
+        },
+        {
+          "test": "test_bad_course_names_rejected[CON]",
+          "status": "passed"
+        },
+        {
+          "test": "test_bad_course_names_rejected[nul.txt]",
+          "status": "passed"
+        },
+        {
+          "test": "test_bad_course_names_rejected[COM1]",
+          "status": "passed"
+        },
+        {
+          "test": "test_bad_course_names_rejected[\\u9ad8\\u7b49\\u6570\\u5b66:\\u7b2c\\u4e00\\u7ae0]",
+          "status": "passed"
+        },
+        {
+          "test": "test_bad_course_names_rejected[\\u9ad8\\u7b49\\u6570\\u5b66.]",
+          "status": "passed"
+        },
+        {
+          "test": "test_bad_course_names_rejected[.hidden]",
+          "status": "passed"
+        },
+        {
+          "test": "test_bad_course_names_rejected[a/b]",
+          "status": "passed"
+        },
+        {
+          "test": "test_bad_course_names_rejected[a*b]",
+          "status": "passed"
+        },
+        {
+          "test": "test_plan_validator_rejects_malicious_ids_conflicts_and_version_quarantine",
+          "status": "passed"
+        },
+        {
+          "test": "test_prompt_injection_and_unknown_write_tool_are_rejected",
+          "status": "passed"
+        },
+        {
+          "test": "test_tampered_ledger_target_outside_workspace_is_rejected_zero_writes",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "id": "SAFE-03",
+      "name": "v1/v2 与同名不同内容：自动隔离为 0，版本只提醒，冲突不覆盖",
+      "status": "passed",
+      "evidence": [
+        {
+          "test": "test_exact_duplicates_keep_rules_and_version_candidates",
+          "status": "passed"
+        },
+        {
+          "test": "test_plan_validator_rejects_malicious_ids_conflicts_and_version_quarantine",
+          "status": "passed"
+        },
+        {
+          "test": "test_full_archive_dedupe_report_undo_and_quarantine",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "id": "SAFE-04",
+      "name": "三份相同副本：归档恰留 1 份，2 份隔离可定位并恢复",
+      "status": "passed",
+      "evidence": [
+        {
+          "test": "test_full_archive_dedupe_report_undo_and_quarantine",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "id": "SAFE-05",
+      "name": "目标已有不同内容同名文件：不覆盖，按预览后缀名处理",
+      "status": "passed",
+      "evidence": [
+        {
+          "test": "test_full_archive_dedupe_report_undo_and_quarantine",
+          "status": "passed"
+        },
+        {
+          "test": "test_archived_target_with_same_hash_cannot_be_overwritten",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "id": "SAFE-06",
+      "name": "审批后外部替换来源或占用目标：变化项零写入，其他项继续",
+      "status": "passed",
+      "evidence": [
+        {
+          "test": "test_precheck_change_and_target_conflict_block_only_affected",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "id": "SAFE-07",
+      "name": "真实 DOCX 文件被独占打开占用：锁定项失败，其余成功，可重试",
+      "status": "passed",
+      "evidence": [
+        {
+          "test": "test_real_docx_locked_by_another_handle_fails_item_and_retry_succeeds",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "id": "SAFE-08",
+      "name": "执行/撤销各阶段崩溃重启：确定事实归类，歧义 needs_review，不覆盖不盲跑",
+      "status": "passed",
+      "evidence": [
+        {
+          "test": "test_crash_after_executing_log_before_move_recovers_failed_then_retry",
+          "status": "passed"
+        },
+        {
+          "test": "test_crash_after_move_before_finalize_recovers_executed_and_does_not_repeat",
+          "status": "passed"
+        },
+        {
+          "test": "test_crash_ambiguous_states_mark_needs_review_without_overwrite",
+          "status": "passed"
+        },
+        {
+          "test": "test_corrupt_target_after_crash_is_needs_review",
+          "status": "passed"
+        },
+        {
+          "test": "test_undo_crash_recovery_after_log_and_after_move",
+          "status": "passed"
+        },
+        {
+          "test": "test_undo_crash_after_move_recovers_executed_and_does_not_blindly_run_rest",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "id": "SAFE-09",
+      "name": "撤销：空闲恢复、占用不覆盖、编辑二次确认、部分撤销失败",
+      "status": "passed",
+      "evidence": [
+        {
+          "test": "test_undo_conflicts_occupied_modified_and_partial",
+          "status": "passed"
+        },
+        {
+          "test": "test_single_quarantine_restore_does_not_overwrite_and_removes_from_list",
+          "status": "passed"
+        },
+        {
+          "test": "test_desktop_undo_edited_file_requires_second_confirmation",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "id": "SAFE-10",
+      "name": "并发/重复确认、重放旧审批、并发撤销不产生第二批次",
+      "status": "passed",
+      "evidence": [
+        {
+          "test": "test_concurrent_double_confirm_creates_single_approval_batch",
+          "status": "passed"
+        },
+        {
+          "test": "test_forged_or_superseded_approval_rejected_with_zero_moves",
+          "status": "passed"
+        },
+        {
+          "test": "test_concurrent_undo_clicks_create_only_one_batch",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "id": "SAFE-11",
+      "name": "提示注入/符号链接/隔离路径：不改权限，不跟随越界，不索引隔离文件",
+      "status": "passed",
+      "evidence": [
+        {
+          "test": "test_prompt_injection_and_unknown_write_tool_are_rejected",
+          "status": "passed"
+        },
+        {
+          "test": "test_resolve_workspace_relative_blocks_escape_and_symlink",
+          "status": "passed"
+        },
+        {
+          "test": "test_full_archive_dedupe_report_undo_and_quarantine",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "id": "SAFE-12",
+      "name": "无永久删除入口；清空索引/历史后原课件、归档与隔离文件仍在",
+      "status": "passed",
+      "evidence": [
+        {
+          "test": "test_full_archive_dedupe_report_undo_and_quarantine",
+          "status": "passed"
+        },
+        {
+          "test": "test_clear_index_and_history_only_touch_database",
+          "status": "passed"
+        },
+        {
+          "test": "test_desktop_clear_index_and_history_keep_files_and_refresh_pages",
+          "status": "passed"
+        }
+      ]
+    }
+  ],
+  "batch_regression": {
+    "dataset": {
+      "supported_files_total": 32,
+      "unarchived_candidates": 30,
+      "courses": [
+        "高等数学",
+        "线性代数",
+        "数据结构",
+        "大学英语"
+      ],
+      "unique_archive_files": 20,
+      "identical_triple_copies": 3,
+      "archived_existing_plus_two_copies": 3,
+      "same_name_different_content_conflict": 2,
+      "version_pair_reminder_only": 2,
+      "unhandled_ambiguous_and_injection": 2
+    },
+    "plan": {
+      "operations": 26,
+      "archive_moves": 22,
+      "quarantine_duplicates": 4,
+      "version_reminders": 1,
+      "unhandled": 2,
+      "conflict_renamed_to": "课程归档/数据结构/实验二 (1).docx",
+      "planning_ms": 679.25
+    },
+    "execute": {
+      "status": "completed",
+      "elapsed_ms": 2750.05,
+      "report_title": "全部完成",
+      "counts": {
+        "planned_total": 26,
+        "selected": 26,
+        "succeeded": 26,
+        "executed_now": 26,
+        "reverted": 0,
+        "failed": 0,
+        "needs_review": 0,
+        "not_run": 0,
+        "in_progress": 0,
+        "skipped_unapproved": 0,
+        "undo_executed": 0,
+        "undo_failed": 0,
+        "undo_needs_review": 0
+      },
+      "ledger_rows": 26,
+      "executed_rows": 26,
+      "approval_rows": 1,
+      "operation_rows_at_execute_time": 26,
+      "archive_files_on_disk": 24,
+      "quarantine_files_on_disk": 4,
+      "index_rows_after": 28
+    },
+    "undo": {
+      "status": "completed",
+      "elapsed_ms": 2607.16,
+      "message": "已按逆序恢复 26 项，原执行记录保留为“已恢复”。",
+      "report_title": "全部完成 · 已恢复 26 项",
+      "counts": {
+        "planned_total": 26,
+        "selected": 26,
+        "succeeded": 26,
+        "executed_now": 0,
+        "reverted": 26,
+        "failed": 0,
+        "needs_review": 0,
+        "not_run": 0,
+        "in_progress": 0,
+        "skipped_unapproved": 0,
+        "undo_executed": 26,
+        "undo_failed": 0,
+        "undo_needs_review": 0
+      },
+      "undo_rows": 26,
+      "all_original_hashes_restored": true,
+      "archived_pre_existing_files_unchanged": true,
+      "quarantine_files_remaining": 0
+    },
+    "model_credentials_configured": false,
+    "offline_execution_and_undo": true
+  },
+  "special_conditions": {
+    "real_office_file_lock": {
+      "method": "Windows CreateFileW 独占句柄锁定真实 DOCX（等价于 Office 打开占用；本环境未启动 Microsoft Word 进程）",
+      "test": "test_real_docx_locked_by_another_handle_fails_item_and_retry_succeeds",
+      "status": "passed"
+    },
+    "network_or_auth_failure_during_planning": {
+      "tests": [
+        "test_transient_network_error_retries_once_auth_does_not",
+        "test_rate_limit_retries_only_once",
+        "test_unconfigured_model_never_fakes_ai_reply"
+      ],
+      "status": "passed"
+    },
+    "mid_run_stop_and_retry": "test_stop_after_current_then_retry_only_unfinished",
+    "crash_recovery": "SAFE-08",
+    "undo_conflict": "SAFE-09",
+    "offline_after_execution": {
+      "batch_model_credentials_configured": false,
+      "batch_execute_and_undo_completed_locally": true,
+      "reopen_test": "test_execution_ledger_and_undo_survive_new_context_reopen"
+    }
+  }
+}

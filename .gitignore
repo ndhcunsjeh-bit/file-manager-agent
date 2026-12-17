@@ -1,73 +1,47 @@
-# Python 虚拟环境
+# Python / virtual environments
 .venv/
 venv/
-ENV/
-env/
-env.bak/
-venv.bak/
-
-# Python 字节码与缓存
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
+*.pyd
 
-# 构建与打包产物
-build/
-dist/
-out/
-*.egg-info/
-.eggs/
-*.spec
-Output/
-
-# 测试与覆盖率
+# Test, coverage and build output
 .pytest_cache/
-.mypy_cache/
-.ruff_cache/
 .coverage
 .coverage.*
 htmlcov/
-.tox/
-nosetests.xml
 coverage.xml
+build/
+dist/
+*.spec
+*.egg-info/
 
-# 本地数据库与用户数据（工作区归档、隔离区、索引库）
+# Local application data, workspace internals and user files
 *.db
-*.db-journal
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 .file_manager/
 课程归档/
-
-# 日志
 *.log
-logs/
-log/
+*.log.*
 
-# 密钥与本地配置：严禁入库
+# Credentials and local environment
 .env
 .env.*
-*.env
-secrets.*
-credentials*
+!.env.example
 *.pem
 *.key
-*_rsa
-*_rsa.pub
 
-# PyInstaller / Inno Setup 中间产物
-*.manifest
-*.idx
-*.bin
-
-# IDE 与编辑器
+# IDE / OS / temporary files
 .idea/
 .vscode/
 *.swp
-*~
-
-# 操作系统
+*.tmp
 Thumbs.db
-desktop.ini
-.DS_Store
+Desktop.ini
+~$*.docx
+
+# Local assistant memory (private work log, not application source)
+.workbuddy/
