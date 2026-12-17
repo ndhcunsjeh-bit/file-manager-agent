@@ -13,7 +13,10 @@ htmlcov/
 coverage.xml
 build/
 dist/
+.build_tools/
+.pytest_tmp/
 *.spec
+!packaging/windows/FileManager.spec
 *.egg-info/
 
 # Local application data, workspace internals and user files
