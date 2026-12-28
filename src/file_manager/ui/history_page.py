@@ -27,11 +27,11 @@ STATUS_LABELS = {
     "created": ("已创建", "neutral"),
     "planning": ("调查中", "amber"),
     "needs_input": ("等待回答", "amber"),
-    "plan_ready": ("计划就绪", "green"),
+    "plan_ready": ("计划就绪", "brand"),
     "failed": ("已安全停止", "error"),
     "cancelled": ("已停止", "neutral"),
     "executing": ("执行中", "amber"),
-    "completed": ("已完成", "green"),
+    "completed": ("已完成", "brand"),
     "partially_completed": ("部分完成", "amber"),
 }
 
@@ -121,7 +121,7 @@ class HistoryPage(QWidget):
         right.body.addWidget(self.error_banner)
 
         self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
+        self.tabs.setDocumentMode(False)
         self.conversation_scroll = self._make_scroll()
         self.plans_scroll = self._make_scroll()
         self.report_view = ReportView(interactive=False)
@@ -226,7 +226,7 @@ class HistoryPage(QWidget):
         if has_execution and task.status == "failed":
             return ("执行失败", "error")
         if has_execution and task.status == "completed":
-            return ("全部完成", "green")
+            return ("全部完成", "brand")
         if has_execution and task.status == "partially_completed":
             return ("部分完成", "amber")
         return STATUS_LABELS.get(task.status, (task.status, "neutral"))
@@ -300,7 +300,7 @@ class HistoryPage(QWidget):
             layout.addStretch(2)
             return
         approval_labels = {
-            "approved": ("已批准", "green"),
+            "approved": ("已批准", "brand"),
             "rejected": ("已拒绝", "neutral"),
             "superseded": ("已作废", "amber"),
         }
@@ -440,7 +440,7 @@ class HistoryPage(QWidget):
             heading.setObjectName("CardTitle")
             top.addWidget(heading, 1)
             if plan.plan_revision == task.plan_revision:
-                top.addWidget(Badge("最新修订", "green"))
+                top.addWidget(Badge("最新修订", "brand"))
             else:
                 top.addWidget(Badge("历史修订", "neutral"))
             card.body.addLayout(top)
@@ -466,7 +466,7 @@ class HistoryPage(QWidget):
                     )
                     line.setWordWrap(True)
                     line.setTextInteractionFlags(Qt.TextSelectableByMouse)
-                    line.setStyleSheet("color: #33414A;")
+                    line.setStyleSheet("color: #C9C9C9;")
                     card.body.addWidget(line)
             else:
                 empty = QLabel("本版没有自动动作。")
@@ -483,7 +483,7 @@ class HistoryPage(QWidget):
                     card.body.addWidget(line)
             if plan.version_candidates:
                 title = QLabel("疑似不同版本（仅提醒）")
-                title.setStyleSheet("font-weight: 600; color: #A45B08;")
+                title.setStyleSheet("font-weight: 600; color: #E5C07B;")
                 card.body.addWidget(title)
                 for group in plan.version_candidates:
                     line = QLabel(f"• {' / '.join(group.rel_paths)}：{group.reason}")

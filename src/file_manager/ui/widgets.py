@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -13,44 +13,126 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from file_manager.ui.branding import mark_pixmap
 from file_manager.ui.theme import COLORS
+from file_manager.ui.titlebar import compose_icon, file_icon, screenshot_icon
 
 
 class BrandMark(QWidget):
-    def __init__(self, size: int = 36, parent=None):
+    """折页标：读 assets/brand_mark.png，按墨色着色后等比绘制。
+
+    深色底用白墨（ink="#FFFFFF"），浅色底用近黑墨；
+    素材缺失时控件留空，界面不报错。
+    """
+
+    def __init__(self, size: int = 36, parent=None, *, ink: str = "#FFFFFF"):
         super().__init__(parent)
         self._size = size
+        self._ink = ink
         self.setFixedSize(size, size)
+
+    def set_ink(self, ink: str) -> None:
+        if ink and ink != self._ink:
+            self._ink = ink
+            self.update()
 
     def paintEvent(self, event) -> None:
         del event
+        pixmap = mark_pixmap(self._size, self._ink, self.devicePixelRatioF())
+        if pixmap is None:
+            return
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        scale = self._size / 36.0
-        painter.scale(scale, scale)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(COLORS["green"]))
-        painter.drawRoundedRect(QRectF(0, 0, 36, 36), 10, 10)
-        path = QPainterPath()
-        path.moveTo(10, 9)
-        path.lineTo(21, 9)
-        path.lineTo(27, 15)
-        path.lineTo(27, 27)
-        path.lineTo(10, 27)
-        path.closeSubpath()
-        painter.setBrush(QColor("#FFFEFA"))
-        painter.drawPath(path)
-        painter.setBrush(QColor("#E3F0EC"))
-        fold = QPainterPath()
-        fold.moveTo(21, 9)
-        fold.lineTo(21, 15)
-        fold.lineTo(27, 15)
-        fold.closeSubpath()
-        painter.drawPath(fold)
-        pen = QPen(QColor(COLORS["green"]), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        painter.setPen(pen)
-        painter.drawLine(QPointF(14, 21), QPointF(17, 24))
-        painter.drawLine(QPointF(17, 24), QPointF(23, 18))
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        painter.drawPixmap(0, 0, pixmap)
+
+
+class NewTaskPanel(QFrame):
+    """侧边栏「新建任务」：点击展开，选文件整理或截图管理。
+
+    两个入口对应应用的两块能力：文件整理（课件归档流程）与截图管理（截图库）。
+    选中后自动收起，动作通过 action_selected 交给主窗口。
+    """
+
+    action_selected = Signal(str)
+
+    OPTIONS = (
+        ("files", "文件整理", "把课件按课程归档、去重", file_icon),
+        ("screenshots", "截图管理", "收集截图、识别文字", screenshot_icon),
+    )
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("NewTaskPanel")
+        self._light = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+
+        self.header = QPushButton()
+        self.header.setObjectName("SideActionButton")
+        self.header.setCursor(Qt.PointingHandCursor)
+        self.header.clicked.connect(self.toggle)
+        layout.addWidget(self.header)
+
+        self.body = QFrame()
+        self.body.setObjectName("NewTaskBody")
+        body_layout = QVBoxLayout(self.body)
+        body_layout.setContentsMargins(6, 6, 6, 6)
+        body_layout.setSpacing(2)
+        self.option_buttons: dict[str, QPushButton] = {}
+        for key, label, hint, icon_factory in self.OPTIONS:
+            button = QPushButton(f"  {label}")
+            button.setObjectName("NewTaskOption")
+            button.setToolTip(hint)
+            button.setCursor(Qt.PointingHandCursor)
+            button.clicked.connect(lambda checked=False, name=key: self._choose(name))
+            body_layout.addWidget(button)
+            self.option_buttons[key] = button
+        self._expanded = True  # 两个入口默认展开，随时可收起
+        self.body.setVisible(self._expanded)
+        layout.addWidget(self.body)
+
+        self._refresh_visuals()
+
+    # ---------------------------------------------------------------- 状态
+    @property
+    def expanded(self) -> bool:
+        return self._expanded
+
+    def toggle(self) -> None:
+        self.set_expanded(not self._expanded)
+
+    def set_expanded(self, expanded: bool) -> None:
+        self._expanded = bool(expanded)
+        self.body.setVisible(self._expanded)
+        self._refresh_visuals()
+
+    def collapse(self) -> None:
+        self.set_expanded(False)
+
+    def set_light(self, light: bool) -> None:
+        if light == self._light:
+            return
+        self._light = light
+        self._refresh_visuals()
+
+    # ---------------------------------------------------------------- 内部
+    def _ink(self) -> str:
+        return "#3D4B58" if self._light else "#D9D9D9"
+
+    def _refresh_visuals(self) -> None:
+        expanded = self._expanded
+        arrow = "▴" if expanded else "▾"
+        self.header.setText(f"新建任务  {arrow}")
+        self.header.setIcon(compose_icon(self._ink()))
+        self.header.setToolTip("收起" if expanded else "选择文件整理或截图管理")
+        for key, _label, _hint, icon_factory in self.OPTIONS:
+            self.option_buttons[key].setIcon(icon_factory(self._ink()))
+
+    def _choose(self, key: str) -> None:
+        self.collapse()
+        self.action_selected.emit(key)
 
 
 class ElidedLabel(QLabel):
@@ -81,36 +163,58 @@ class ElidedLabel(QLabel):
 
 class Badge(QLabel):
     _tones = {
-        "neutral": ("#5C6870", "#F1EFE9", "#DAD5CA"),
-        "green": ("#0F514B", "#E3F0EC", "#B6D3CD"),
-        "success": ("#176E4A", "#E3F0EC", "#B6D3CD"),
-        "amber": ("#A45B08", "#FFF1D9", "#E8C999"),
-        "error": ("#B1373D", "#FCE8E8", "#E5B6B8"),
-        "dark": ("#FFFEFA", "#17222B", "#17222B"),
+        "neutral": ("#B4B4B4", "#2A2A2A", "#3D3D3D"),
+        "brand": ("#A8C3FA", "#26364F", "#3D5583"),
+        "success": ("#9FD3A9", "#1E3024", "#3A5A40"),
+        "amber": ("#E5C07B", "#3A2F1B", "#6B5636"),
+        "error": ("#EF9A9A", "#3A2224", "#6B3A3D"),
+        "dark": ("#171717", "#FFFFFF", "#FFFFFF"),
+    }
+    # 浅色外壳（素白配色）下的同一批语义色：深字 + 淡底 + 浅描边
+    _tones_light = {
+        "neutral": ("#5C6870", "#EEF2F8", "#D9E2EF"),
+        "brand": ("#2A54C4", "#E4EBFC", "#C7D5F6"),
+        "success": ("#1E6B34", "#E6F5E9", "#C4E6CC"),
+        "amber": ("#8A5B12", "#FDF3E0", "#EBD5A8"),
+        "error": ("#A5322F", "#FBEAEA", "#EFC6C6"),
+        "dark": ("#FFFFFF", "#2A2A2A", "#2A2A2A"),
     }
 
     def __init__(self, text: str = "", tone: str = "neutral", parent=None):
         super().__init__(parent)
         self.setAlignment(Qt.AlignCenter)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self._tone = tone
+        self._light = False
         self.set_tone(tone)
         self.setText(text)
 
+    @classmethod
+    def colors(cls, tone: str, light: bool = False) -> tuple[str, str, str]:
+        palette = cls._tones_light if light else cls._tones
+        return palette.get(tone, palette["neutral"])
+
+    def set_surface(self, light: bool) -> None:
+        """浅色外壳时改用浅底深字配色。"""
+        self._light = light
+        self.set_tone(self._tone)
+
     def set_tone(self, tone: str) -> None:
-        fg, bg, border = self._tones.get(tone, self._tones["neutral"])
+        self._tone = tone
+        fg, bg, border = self.colors(tone, self._light)
         self.setStyleSheet(
             f"QLabel {{ color: {fg}; background: {bg}; border: 1px solid {border}; "
-            "border-radius: 9px; padding: 2px 8px; font-size: 11px; font-weight: 600; }}"
+            "border-radius: 9px; padding: 2px 8px; font-size: 11px; font-weight: 600; }"
         )
 
 
 class Banner(QFrame):
     _tones = {
-        "info": ("#0F514B", "#E3F0EC", "#B6D3CD"),
-        "warn": ("#7A4508", "#FFF1D9", "#E8C999"),
-        "error": ("#8F2A30", "#FCE8E8", "#E5B6B8"),
-        "success": ("#175D40", "#E3F0EC", "#B6D3CD"),
-        "neutral": ("#44515A", "#F1EFE9", "#DAD5CA"),
+        "info": ("#A8C3FA", "#26364F", "#3D5583"),
+        "warn": ("#E5C07B", "#3A2F1B", "#6B5636"),
+        "error": ("#F2B8BA", "#3A2224", "#6B3A3D"),
+        "success": ("#9FD3A9", "#1E3024", "#3A5A40"),
+        "neutral": ("#C9C9C9", "#2A2A2A", "#3D3D3D"),
     }
 
     def __init__(self, text: str = "", tone: str = "info", parent=None):
@@ -170,7 +274,7 @@ class PageHeader(QWidget):
 
 
 class StatCard(QFrame):
-    def __init__(self, label: str, value: str = "0", hint: str = "", tone: str = "green", parent=None):
+    def __init__(self, label: str, value: str = "0", hint: str = "", tone: str = "brand", parent=None):
         super().__init__(parent)
         self.setObjectName("StatCard")
         layout = QVBoxLayout(self)
@@ -179,13 +283,13 @@ class StatCard(QFrame):
         self.value_label = QLabel(value)
         self.value_label.setObjectName("Metric")
         color_map = {
-            "green": COLORS["green"],
+            "brand": COLORS["accent"],
             "amber": COLORS["amber"],
             "error": COLORS["error"],
             "ink": COLORS["ink"],
         }
         self.value_label.setStyleSheet(
-            f"font-size: 26px; font-weight: 700; color: {color_map.get(tone, COLORS['green'])};"
+            f"font-size: 26px; font-weight: 700; color: {color_map.get(tone, COLORS['brand'])};"
         )
         self.title_label = QLabel(label)
         self.title_label.setStyleSheet("font-weight: 600;")

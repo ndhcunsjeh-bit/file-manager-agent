@@ -266,23 +266,35 @@ def test_full_loop_autonomous_tools_plan_preview_and_zero_user_file_changes(make
     assert called == ["search_files", "find_exact_duplicates", "submit_plan"]
     assert all(step.plan_revision == 1 for step in steps)
     assert len(factory.calls) == 3
-    assert factory.calls[0]["tool_names"] == [
+    exposed = factory.calls[0]["tool_names"]
+    # 核心课件整理工具保持原有顺序在前，控制输出仍然只有三个
+    assert exposed[:6] == [
         "get_workspace_overview",
         "list_courses",
         "search_files",
         "inspect_files",
         "find_exact_duplicates",
         "find_version_candidates",
-        "ask_user",
-        "submit_plan",
-        "report_out_of_scope",
     ]
+    assert exposed[-4:] == ["ask_user", "submit_plan", "reply_to_user", "report_out_of_scope"]
+    # v1.2.0 扩展只读工具也必须暴露给模型（挂上 API 后即可使用）
+    assert {
+        "semantic_search",
+        "search_file_content",
+        "list_pointer_catalog",
+        "analyze_disk_usage",
+        "find_junk_files",
+        "find_similar_images",
+        "list_snapshots",
+        "get_inspection",
+        "search_knowledge_base",
+    } <= set(exposed)
     assert "shell" not in factory.calls[0]["tool_names"]
     # 不把工作区绝对路径或密钥发给模型
     first_payload = canonical_json(factory.calls[0]["messages"])
     assert "sk-test-secret-never-store" not in first_payload
     assert str(root.resolve()) not in first_payload
-    assert "当前处于规划阶段（只读调查）" in first_payload
+    assert "只能只读调查" in first_payload
     # 密钥不入 SQLite
     for db_file in ctx.paths.db_path.parent.glob("test.db*"):
         assert b"sk-test-secret-never-store" not in db_file.read_bytes()
@@ -617,12 +629,16 @@ def test_plain_text_output_is_rejected_and_budgeted(make_context, tmp_path):
     )
     before = snapshot_tree(root)
     task = ctx.orchestrator.start_new_task(workspace.id, "整理上周课件")
-    assert task.status == "failed"
-    assert task.error_code == "INVALID_MODEL_OUTPUT"
-    assert len(factory.calls) == 3
+    # 对话模式下普通文字被视为自然语言答复；模型声称“已经整理好了”但没有工具证据时，
+    # 系统会明确注明没有改动任何文件，绝不能把它当成已执行。
+    assert task.status == "completed"
+    result = json.loads(task.result_json)
+    assert result["kind"] == "chat" and result["file_changes"] == 0
     messages = ctx.task_repo.list_messages(task.id)
-    assert not any("已经帮你整理好了" in message.content for message in messages)
+    assistant = next(message for message in messages if message.role == "assistant")
+    assert "没有改动任何文件" in assistant.content
     assert snapshot_tree(root) == before
+    assert len(factory.calls) == 1
 
 
 def test_planning_limits_round_tool_loop_and_time(make_context, tmp_path):
@@ -632,7 +648,12 @@ def test_planning_limits_round_tool_loop_and_time(make_context, tmp_path):
     ctx.orchestrator.max_tool_calls = 24
     ctx.orchestrator.timeout_seconds = 180
     task = ctx.orchestrator.start_new_task(workspace.id, "整理上周")
-    assert task.error_code == "LIMIT_ROUNDS"
+    # 达到调查轮数上限时不再把任务标成失败，而是给出说明并允许继续追问
+    assert task.status == "completed"
+    limit_result = json.loads(task.result_json)
+    assert limit_result["kind"] == "chat" and limit_result["limit_reached"] is True
+    assert "最大调查轮数" in limit_result["message"]
+    assert snapshot_tree(root)
     assert len(factory.calls) == 2
 
     # 新的上下文测试工具次数上限和重复循环熔断

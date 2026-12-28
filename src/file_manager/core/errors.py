@@ -23,6 +23,10 @@ class SettingsError(AppError):
     pass
 
 
+class AccountError(AppError):
+    pass
+
+
 class ToolRejectedError(AppError):
     pass
 
@@ -71,6 +75,18 @@ ERROR_USER_MESSAGES: dict[str, tuple[str, str]] = {
     "EXECUTION_FAILED": ("执行失败", "没有任何文件成功移入目标位置；失败原因已写入账本，可查看报告后重试或重新规划。"),
     "EXECUTION_NEEDS_REVIEW": ("执行中断，需要人工核对", "文件位置或身份无法自动确认，已标记为待人工核对，不会覆盖或自动重跑。"),
     "EXECUTION_INTERRUPTED": ("执行被意外中断", "应用重启后确认没有文件被移动；未开始项已保留，可在核对后重试。"),
+    "ACCOUNT_PHONE_INVALID": ("手机号格式不正确", "请输入 1 开头的 11 位大陆手机号。"),
+    "ACCOUNT_PASSWORD_WEAK": ("密码不符合要求", "密码长度需为 6-32 位，且首尾不含空格。"),
+    "ACCOUNT_NICKNAME_TOO_LONG": ("昵称过长", "昵称不超过 24 字；留空则显示脱敏手机号。"),
+    "ACCOUNT_PHONE_EXISTS": ("该手机号已注册", "可直接用该手机号与密码登录，无需重复注册。"),
+    "ACCOUNT_NOT_FOUND": ("账号不存在", "该手机号尚未注册，请先注册。"),
+    "ACCOUNT_WRONG_PASSWORD": ("手机号或密码不正确", "为账号安全不提示具体是哪一项错误，请核对后重试。"),
+    "ACCOUNT_CODE_REQUIRED": ("请输入验证码", "先点击“获取验证码”，再填入 6 位验证码。"),
+    "ACCOUNT_CODE_INVALID": ("验证码不正确", "请核对 6 位验证码后重新输入；错误次数过多需重新获取。"),
+    "ACCOUNT_CODE_EXPIRED": ("验证码已过期", "验证码 5 分钟内有效，请重新获取后再试。"),
+    "ACCOUNT_CODE_COOLDOWN": ("验证码已发送", "为避免频繁发送，请等待倒计时结束后再获取。"),
+    "ACCOUNT_SMS_FAILED": ("短信发送失败", "请检查网络与短信服务配置后重试；持续失败可在设置中切回本地演示模式。"),
+    "ACCOUNT_SMS_NOT_CONFIGURED": ("短信服务配置不完整", "请到“设置 → 短信验证码”补全阿里云配置，或切回本地演示模式。"),
 }
 
 

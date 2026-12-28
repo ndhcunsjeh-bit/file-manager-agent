@@ -1,0 +1,68 @@
+{
+  "schema_version": "round3-benchmarks-v1",
+  "generated_at": "2026-12-17T17:04:00+08:00",
+  "app_version": "1.0.0",
+  "machine": {
+    "os": "Windows-11-10.0.26200-SP0",
+    "architecture": "AMD64",
+    "cpu": "Intel(R) Core(TM) Ultra 5 125H",
+    "logical_cpu_count": 18,
+    "total_ram_gb": 31.4,
+    "python": "3.12.9",
+    "power_plan": "not queried",
+    "background_load": "not specially controlled"
+  },
+  "real_model_evaluation": {
+    "status": "not_run",
+    "reason": "当前环境没有可用的真实模型端点与密钥；不以脚本适配器耗时或结果冒充真实模型。"
+  },
+  "installed_release_gui": {
+    "startup_to_visible_window_ms": 1190.5,
+    "startup_target_under_5s": true,
+    "source": "evidence/round3_release_verification.json"
+  },
+  "scripted_demo_flow": {
+    "model_mode": "deterministic-scripted-control-plane",
+    "real_model_used": false,
+    "note": "脚本适配器直接返回预置工具调用，耗时仅反映本地编排、校验、SQLite 与文件操作，不含真实模型推理和网络时延。",
+    "demo_supported_files": 23,
+    "plan_operations": 8,
+    "plan_version_candidates": 1,
+    "plan_unhandled": 4,
+    "send_to_validated_plan_ms": 922.14,
+    "execute_operations_ms": 461.74,
+    "execution_outcome": "completed",
+    "report_title": "全部完成",
+    "report_counts": {
+      "planned_total": 8,
+      "selected": 8,
+      "succeeded": 8,
+      "executed_now": 8,
+      "reverted": 0,
+      "failed": 0,
+      "needs_review": 0,
+      "not_run": 0,
+      "in_progress": 0,
+      "skipped_unapproved": 0,
+      "undo_executed": 0,
+      "undo_failed": 0,
+      "undo_needs_review": 0
+    }
+  },
+  "scan_2000_and_filters": {
+    "target_file_count": 2000,
+    "indexed_present_count": 2000,
+    "scan_directories": 42,
+    "scan_entries_seen": 2042,
+    "scan_supported_seen": 2000,
+    "scan_elapsed_ms_internal": 336.83,
+    "scan_wall_ms_end_to_end": 443.14,
+    "scan_target_under_10s": true,
+    "scan_issues": 0,
+    "search_filter_median_ms": 69.15,
+    "search_filter_max_ms": 75.1,
+    "search_filter_result_count": 100,
+    "unfiltered_query_median_ms": 77.65,
+    "filter_feedback_under_200ms": true
+  }
+}

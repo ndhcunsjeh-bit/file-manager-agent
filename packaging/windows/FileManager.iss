@@ -1,5 +1,5 @@
 #define MyAppName "文件管理器"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.4.3"
 #define MyAppPublisher "FileManagerAgent"
 #define MyAppExeName "FileManager.exe"
 
@@ -9,17 +9,20 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=1.0.0.0
-VersionInfoProductVersion=1.0.0.0
+VersionInfoVersion=1.4.3.0
+VersionInfoProductVersion=1.4.3.0
 VersionInfoDescription={#MyAppName} 安装程序
-DefaultDirName={localappdata}\Programs\FileManager
+; Use the environment variable instead of Inno's {localappdata} shell-folder
+; constant so Setup also starts correctly when the installer itself is saved
+; under a non-ASCII (for example Chinese) folder or filename.
+DefaultDirName={%LOCALAPPDATA}\Programs\FileManager
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\..\release
-OutputBaseFilename=FileManager-1.0.0-Setup
+OutputBaseFilename=FileManager-1.4.3-Setup
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max
@@ -31,25 +34,20 @@ DisableFinishedPage=no
 SetupLogging=yes
 UsePreviousAppDir=yes
 
-[Languages]
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
-
-[Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: unchecked
-
 [Files]
 Source: "..\..\dist\FileManager\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{%APPDATA}\Microsoft\Windows\Start Menu\Programs\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+; 安装时自动在当前用户桌面创建快捷方式；卸载时由 Inno Setup 自动移除
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 ; 卸载说明：
 ; - Inno Setup 仅移除本安装程序写入的 Program Files 目录（默认 %LOCALAPPDATA%\Programs\FileManager）
-;   及开始菜单/可选的桌面快捷方式。
+;   及开始菜单与桌面快捷方式。
 ; - 不触碰任何用户工作区，包括其中的“课程归档”和“.file_manager\quarantine”。
 ; - 不自动删除 %LOCALAPPDATA%\FileManager 下的业务数据库、日志或 Windows 凭据管理器中的密钥；
 ;   如需彻底清理应用数据，请由用户在“设置 → 隐私与本地数据”中清理或手动备份后移除。

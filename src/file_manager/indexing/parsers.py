@@ -11,6 +11,7 @@ from file_manager.config import (
     MAX_PARSE_FILE_BYTES,
     PARSE_TIMEOUT_SECONDS,
 )
+from file_manager.core.text import sanitize_unicode
 
 ExtractStatus = Literal["parsed", "empty", "failed", "oversize"]
 
@@ -24,6 +25,7 @@ class ExtractionOutcome:
 
 
 def _clean_text(value: str) -> str:
+    value = sanitize_unicode(value)
     value = value.replace("\u0000", " ")
     value = re.sub(r"[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]", " ", value)
     value = value.replace("\r\n", "\n").replace("\r", "\n")
@@ -36,7 +38,7 @@ def _clean_title(value: str | None, fallback: str) -> str:
     candidate = _clean_text(value or "").replace("\n", " ")
     if candidate:
         return candidate[:160]
-    return fallback[:160]
+    return sanitize_unicode(fallback)[:160]
 
 
 def _truncate_excerpt(value: str) -> str:
@@ -202,7 +204,7 @@ class TextExtractor:
         except OSError:
             return ExtractionOutcome("failed", error="FILE_UNREADABLE")
         if size > self.max_bytes:
-            return ExtractionOutcome("oversize", title=file_path.stem[:160], error="FILE_TOO_LARGE")
+            return ExtractionOutcome("oversize", title=sanitize_unicode(file_path.stem)[:160], error="FILE_TOO_LARGE")
 
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="file-parse")
         future = executor.submit(_extract_sync, file_path, ext)
@@ -211,7 +213,7 @@ class TextExtractor:
         except FutureTimeoutError:
             future.cancel()
             executor.shutdown(wait=False, cancel_futures=True)
-            return ExtractionOutcome("failed", title=file_path.stem[:160], error="PARSE_TIMEOUT")
+            return ExtractionOutcome("failed", title=sanitize_unicode(file_path.stem)[:160], error="PARSE_TIMEOUT")
         except Exception as exc:
             executor.shutdown(wait=False, cancel_futures=True)
             return ExtractionOutcome("failed", error=type(exc).__name__.upper()[:48])

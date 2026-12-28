@@ -1,12 +1,12 @@
 {
   "schema_version": "round2-v0.2.0",
-  "generated_at": "2026-12-17T10:41:15+08:00",
+  "generated_at": "2026-12-17T17:03:14+08:00",
   "verification_kind": "automated_control_plane_and_filesystem",
   "note": "安全与执行验证使用测试专用临时目录、合成文档、确定性服务与故障注入；不代表真实模型语义分类准确率，真实模型评测仍按第一轮方式单独记录。",
   "junit": {
-    "file": "evidence/round2_junit.xml",
-    "tests": 115,
-    "passed": 115,
+    "file": "evidence/round3_junit.xml",
+    "tests": 118,
+    "passed": 118,
     "failed": 0,
     "skipped": 0,
     "failed_tests": {}
@@ -305,11 +305,11 @@
       "version_reminders": 1,
       "unhandled": 2,
       "conflict_renamed_to": "课程归档/数据结构/实验二 (1).docx",
-      "planning_ms": 679.25
+      "planning_ms": 523.6
     },
     "execute": {
       "status": "completed",
-      "elapsed_ms": 2750.05,
+      "elapsed_ms": 1680.33,
       "report_title": "全部完成",
       "counts": {
         "planned_total": 26,
@@ -336,7 +336,7 @@
     },
     "undo": {
       "status": "completed",
-      "elapsed_ms": 2607.16,
+      "elapsed_ms": 1831.68,
       "message": "已按逆序恢复 26 项，原执行记录保留为“已恢复”。",
       "report_title": "全部完成 · 已恢复 26 项",
       "counts": {

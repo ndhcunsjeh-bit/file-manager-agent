@@ -163,7 +163,7 @@ def test_desktop_window_renders_welcome_library_plan_history_and_settings(make_c
     window._navigate("settings")
     process_events(qapp)
     assert window.stack.currentWidget() is window.settings_page
-    window.settings_page.tabs.setCurrentIndex(2)
+    window.settings_page.set_section(2)
     process_events(qapp)
     settings_image = tmp_path / "settings.png"
     assert window.grab().save(str(settings_image))

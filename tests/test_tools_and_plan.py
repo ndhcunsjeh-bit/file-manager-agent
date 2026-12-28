@@ -11,6 +11,7 @@ from file_manager.agent.plan_validator import PlanValidator
 from file_manager.agent.prompts import model_tool_definitions
 from file_manager.agent.tool_gateway import (
     ALLOWED_TOOLS,
+    CORE_READ_ONLY_TOOLS,
     READ_ONLY_TOOLS,
     PlanningSession,
     ToolGateway,
@@ -189,7 +190,7 @@ def validate(scenario, draft: PlanDraft) -> ValidatedPlan:
 
 
 def test_tool_registry_is_strictly_read_only_and_control_outputs():
-    assert READ_ONLY_TOOLS == {
+    assert CORE_READ_ONLY_TOOLS == {
         "get_workspace_overview",
         "list_courses",
         "search_files",
@@ -197,7 +198,28 @@ def test_tool_registry_is_strictly_read_only_and_control_outputs():
         "find_exact_duplicates",
         "find_version_candidates",
     }
-    assert ALLOWED_TOOLS == READ_ONLY_TOOLS | {"ask_user", "submit_plan", "report_out_of_scope"}
+    # 能力扩展工具全部只读，且必须与核心工具一起构成白名单
+    assert READ_ONLY_TOOLS > CORE_READ_ONLY_TOOLS
+    assert {
+        "semantic_search",
+        "search_file_content",
+        "list_pointer_catalog",
+        "read_file_content",
+        "recommend_related_files",
+        "find_similar_images",
+        "analyze_disk_usage",
+        "find_junk_files",
+        "find_duplicate_downloads",
+        "list_snapshots",
+        "diff_snapshots",
+        "get_inspection",
+        "get_audit_trail",
+        "get_system_overview",
+        "list_automation_rules",
+        "get_conversion_capability",
+        "search_knowledge_base",
+    } <= READ_ONLY_TOOLS
+    assert ALLOWED_TOOLS == READ_ONLY_TOOLS | {"ask_user", "submit_plan", "reply_to_user", "report_out_of_scope"}
     definitions = {item["function"]["name"] for item in model_tool_definitions()}
     assert definitions == ALLOWED_TOOLS
     assert not definitions & {"shell", "write_file", "delete_file", "rename", "move", "http_get"}

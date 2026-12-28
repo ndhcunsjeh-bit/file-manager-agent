@@ -841,6 +841,39 @@ class TaskRepository:
                 )
         return self.get(task_id)
 
+    def begin_chat_turn(
+        self,
+        task_id: str,
+        message: str,
+        *,
+        run_id: str,
+        next_revision: int,
+        model_provider: str,
+        model_name: str,
+    ) -> TaskRecord:
+        """在已结束的对话任务里追加一条用户消息并开启新一轮调查（不触碰既有审批/账本）。"""
+        now = utc_now_iso()
+        with self.db.connection() as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO agent_message(task_id, role, kind, content, created_at)
+                    VALUES (?, 'user', 'chat_followup', ?, ?)
+                    """,
+                    (task_id, message, now),
+                )
+                conn.execute(
+                    """
+                    UPDATE task
+                    SET status = 'planning', active_run_id = ?, active_revision = ?,
+                        model_provider = ?, model_name = ?, error_code = NULL,
+                        finished_at = NULL, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (run_id, next_revision, model_provider, model_name, now, task_id),
+                )
+        return self.get(task_id)
+
     def save_validated_plan(
         self,
         task_id: str,
@@ -1578,3 +1611,233 @@ class SettingsRepository:
         with self.db.connection() as conn:
             with conn:
                 conn.execute("DELETE FROM app_setting WHERE key = ?", (key,))
+
+
+class ScreenshotRepository:
+    _UPDATE_COLUMNS = (
+        "stored_rel_path",
+        "theme",
+        "title",
+        "ocr_text",
+        "recognize_status",
+        "recognize_error",
+        "model_name",
+        "source_path",
+        "source_path_key",
+        "updated_at",
+    )
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> dict:
+        return {key: row[key] for key in row.keys()}
+
+    def add(self, record: dict) -> None:
+        with self.db.connection() as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO screenshot(
+                        id, source_path, source_path_key, source_mtime_ns, size_bytes,
+                        sha256, stored_rel_path, theme, title, ocr_text, recognize_status,
+                        recognize_error, model_name, captured_at, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        record["id"],
+                        record["source_path"],
+                        record["source_path_key"],
+                        record["source_mtime_ns"],
+                        record["size_bytes"],
+                        record["sha256"],
+                        record["stored_rel_path"],
+                        record.get("theme", "未分类"),
+                        record.get("title"),
+                        record.get("ocr_text"),
+                        record.get("recognize_status", "pending"),
+                        record.get("recognize_error"),
+                        record.get("model_name"),
+                        record.get("captured_at"),
+                        record["created_at"],
+                        record["updated_at"],
+                    ),
+                )
+
+    def find_by_source(self, path_key: str, mtime_ns: int) -> dict | None:
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM screenshot WHERE source_path_key = ? AND source_mtime_ns = ?",
+                (path_key, mtime_ns),
+            ).fetchone()
+        return self._row_to_dict(row) if row else None
+
+    def sha_exists(self, sha256: str) -> bool:
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM screenshot WHERE sha256 = ? LIMIT 1", (sha256,)
+            ).fetchone()
+        return row is not None
+
+    def get(self, screenshot_id: str) -> dict | None:
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM screenshot WHERE id = ?", (screenshot_id,)
+            ).fetchone()
+        return self._row_to_dict(row) if row else None
+
+    def pending(self, limit: int) -> list[dict]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM screenshot
+                WHERE recognize_status IN ('pending', 'failed')
+                ORDER BY created_at ASC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [self._row_to_dict(row) for row in rows]
+
+    def update(self, screenshot_id: str, **fields) -> None:
+        unknown = set(fields) - set(self._UPDATE_COLUMNS)
+        if unknown:
+            raise ValueError(f"unsupported screenshot columns: {sorted(unknown)}")
+        if not fields:
+            return
+        assignments = ", ".join(f"{name} = :{name}" for name in fields)
+        payload = dict(fields)
+        payload["id"] = screenshot_id
+        with self.db.connection() as conn:
+            with conn:
+                conn.execute(
+                    f"UPDATE screenshot SET {assignments} WHERE id = :id", payload
+                )
+
+    def search(
+        self,
+        query: str = "",
+        theme: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict]:
+        clauses: list[str] = []
+        params: list = []
+        if theme:
+            clauses.append("theme = ?")
+            params.append(theme)
+        needle = (query or "").strip()
+        if needle:
+            like = f"%{needle.casefold()}%"
+            clauses.append(
+                "(lower(COALESCE(title, '')) LIKE ?"
+                " OR lower(COALESCE(ocr_text, '')) LIKE ?"
+                " OR lower(COALESCE(theme, '')) LIKE ?"
+                " OR lower(source_path) LIKE ?)"
+            )
+            params.extend([like, like, like, like])
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = (
+            f"SELECT * FROM screenshot {where}"
+            " ORDER BY COALESCE(captured_at, created_at) DESC LIMIT ? OFFSET ?"
+        )
+        params.extend([limit, offset])
+        with self.db.connection() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [self._row_to_dict(row) for row in rows]
+
+    def stats(self) -> dict:
+        with self.db.connection() as conn:
+            total = conn.execute("SELECT COUNT(*) FROM screenshot").fetchone()[0]
+            pending = conn.execute(
+                "SELECT COUNT(*) FROM screenshot WHERE recognize_status IN ('pending', 'failed')"
+            ).fetchone()[0]
+            themes = conn.execute(
+                "SELECT theme, COUNT(*) AS n FROM screenshot GROUP BY theme ORDER BY n DESC"
+            ).fetchall()
+        return {
+            "total": total,
+            "pending": pending,
+            "themes": {row["theme"]: row["n"] for row in themes},
+        }
+
+
+@dataclass(frozen=True)
+class UserRecord:
+    id: str
+    phone: str
+    nickname: str
+    password_hash: str
+    salt: str
+    created_at: str
+    last_login_at: str | None
+
+
+class UserRepository:
+    """本地账号表：只存 PBKDF2 哈希与盐，不存明文口令。"""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    @staticmethod
+    def _from_row(row: sqlite3.Row) -> UserRecord:
+        return UserRecord(
+            id=row["id"],
+            phone=row["phone"],
+            nickname=row["nickname"] or "",
+            password_hash=row["password_hash"],
+            salt=row["salt"],
+            created_at=row["created_at"],
+            last_login_at=row["last_login_at"],
+        )
+
+    def create(
+        self,
+        *,
+        phone: str,
+        nickname: str,
+        password_hash: str,
+        salt: str,
+        created_at: str,
+    ) -> UserRecord:
+        user_id = str(uuid.uuid4())
+        with self.db.connection() as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO user_account(id, phone, nickname, password_hash, salt, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (user_id, phone, nickname, password_hash, salt, created_at),
+                )
+        return UserRecord(
+            id=user_id,
+            phone=phone,
+            nickname=nickname,
+            password_hash=password_hash,
+            salt=salt,
+            created_at=created_at,
+            last_login_at=None,
+        )
+
+    def get_by_phone(self, phone: str) -> UserRecord | None:
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM user_account WHERE phone = ?", (phone,)
+            ).fetchone()
+        return self._from_row(row) if row is not None else None
+
+    def get_by_id(self, user_id: str) -> UserRecord | None:
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM user_account WHERE id = ?", (user_id,)
+            ).fetchone()
+        return self._from_row(row) if row is not None else None
+
+    def touch_login(self, user_id: str, at: str) -> None:
+        with self.db.connection() as conn:
+            with conn:
+                conn.execute(
+                    "UPDATE user_account SET last_login_at = ? WHERE id = ?",
+                    (at, user_id),
+                )

@@ -1,0 +1,80 @@
+{
+  "schema_version": "self-check-v1",
+  "app": "文件管理器",
+  "version": "1.4.3",
+  "ok": true,
+  "frozen": true,
+  "executable": "C:\\作业\\数智技术基础\\个人标志作品\\dist\\FileManager\\FileManager.exe",
+  "python": "3.12.9",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "machine": "AMD64",
+  "checked_at": "2026-12-28T18:04:22+08:00",
+  "checks": {
+    "qt": {
+      "ok": true,
+      "version": "6.12.1",
+      "platform": "windows",
+      "widgets": true
+    },
+    "credential_backend": {
+      "ok": true,
+      "module": "keyring.backends.Windows"
+    },
+    "database": {
+      "ok": true,
+      "migrated": true
+    },
+    "demo_scan": {
+      "ok": true,
+      "supported_files": 23,
+      "directories_seen": 7,
+      "files_seen": 33,
+      "scan_elapsed_ms": 3.91
+    },
+    "document_parsers": {
+      "ok": true,
+      "status_by_extension": {
+        "docx": {
+          "parsed": 15
+        },
+        "pdf": {
+          "parsed": 3,
+          "failed": 1,
+          "empty": 1
+        },
+        "pptx": {
+          "parsed": 2,
+          "failed": 1
+        }
+      }
+    },
+    "capabilities": {
+      "ok": true,
+      "entries": 29,
+      "search_hits": 3,
+      "snapshot_files": 3,
+      "diff": {
+        "added": 0,
+        "removed": 0,
+        "modified": 1
+      },
+      "audit": 5,
+      "model_ready": false
+    },
+    "qt_image_reader": {
+      "ok": true,
+      "format": "png",
+      "width": 120,
+      "height": 80
+    },
+    "screenshot_intelligence": {
+      "ok": true,
+      "collected": 2,
+      "named": 2,
+      "near_groups": 1,
+      "quarantined": 1,
+      "restored": 1
+    }
+  },
+  "elapsed_ms": 4021.82
+}

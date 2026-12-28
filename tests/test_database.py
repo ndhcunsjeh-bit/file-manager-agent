@@ -10,7 +10,7 @@ from file_manager.services.settings_service import MemoryCredentialStore
 SH = timezone(timedelta(hours=8), "CST")
 
 
-def test_migration_creates_eight_core_tables_and_is_idempotent(make_context, tmp_path):
+def test_migration_creates_core_tables_and_is_idempotent(make_context, tmp_path):
     ctx = make_context()
     tables = set(ctx.db.table_names())
     assert {
@@ -22,6 +22,41 @@ def test_migration_creates_eight_core_tables_and_is_idempotent(make_context, tmp
         "approval",
         "file_operation",
         "app_setting",
+        "screenshot",
+        "user_account",
+        # v1.2.0 能力扩展新表
+        "catalog_entry",
+        "catalog_token",
+        "catalog_tag",
+        "doc_chunk",
+        "doc_embedding",
+        "image_fingerprint",
+        "snapshot",
+        "snapshot_item",
+        "blob_object",
+        "watch_folder",
+        "watch_event",
+        "automation_rule",
+        "automation_run",
+        "sync_target",
+        "sync_item",
+        "remote_device",
+        "remote_command",
+        "audit_log",
+        "feedback",
+        "kb_question",
+        "action_suggestion",
+        # v1.3.0 智能截图管理新表
+        "screenshot_analysis",
+        "screenshot_tag",
+        "screenshot_entity",
+        "screenshot_token",
+        "screenshot_group",
+        "screenshot_group_member",
+        "screenshot_dup_source",
+        "screenshot_feedback",
+        "screenshot_quarantine_batch",
+        "screenshot_quarantine",
     } <= tables
     assert "schema_migrations" in tables
     ctx.db.migrate()
@@ -30,7 +65,7 @@ def test_migration_creates_eight_core_tables_and_is_idempotent(make_context, tmp
         versions = [row[0] for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version")]
         journal = conn.execute("PRAGMA journal_mode").fetchone()[0]
         foreign_keys = conn.execute("PRAGMA foreign_keys").fetchone()[0]
-    assert versions == [1, 2]
+    assert versions == [1, 2, 3, 4, 5, 6]
     assert journal.casefold() == "wal"
     assert foreign_keys == 1
 

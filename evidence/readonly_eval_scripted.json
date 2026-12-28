@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "evaluation_kind": "scripted_control_plane_baseline",
   "important_note": "脚本模型仅验证控制流、只读边界、计划校验与文件零改动，不代表真实模型语义准确率。",
-  "generated_at": "2026-12-17T10:38:28+08:00",
+  "generated_at": "2026-12-17T16:56:47+08:00",
   "mode": "scripted",
   "fixed_evaluation_clock": "2026-12-16T14:00:00+08:00",
   "total": 12,

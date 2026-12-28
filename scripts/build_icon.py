@@ -1,45 +1,34 @@
-"""Generate the Windows application icon from the built-in brand mark."""
+"""Generate the Windows application icon from the brand mark.
+
+The artwork now comes from the transparent master extracted by
+`scripts/extract_logo.py` (packaging/windows/logo/logo_1024.png): a black
+rounded tile with the white paper-fold glyph cut out of it.  The script only
+needs to re-sample that master into the multi-size .ico used by the executable
+and the installer (and therefore the Start Menu / desktop shortcuts).
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image
+
+SOURCE_RELATIVE = Path("packaging") / "windows" / "logo" / "logo_1024.png"
+ICON_SIZES = (256, 128, 64, 48, 32, 24, 16)
 
 
-def build_icon(target: Path) -> None:
-    scale = 8
-    size = 256 * scale
-    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    unit = size / 36.0
+def build_icon(target: Path, source: Path | None = None) -> None:
+    root = target.resolve().parents[2]
+    source_path = source or (root / SOURCE_RELATIVE)
+    image = Image.open(source_path)
+    if image.mode != "RGBA":
+        image = image.convert("RGBA")
 
-    def point(x: float, y: float) -> tuple[int, int]:
-        return round(x * unit), round(y * unit)
-
-    draw.rounded_rectangle(
-        (0, 0, size - 1, size - 1),
-        radius=round(10 * unit),
-        fill="#176B63",
-    )
-    draw.polygon(
-        [point(10, 9), point(21, 9), point(27, 15), point(27, 27), point(10, 27)],
-        fill="#FFFEFA",
-    )
-    draw.polygon([point(21, 9), point(21, 15), point(27, 15)], fill="#E3F0EC")
-    line_width = round(2.2 * unit)
-    draw.line([point(14, 21), point(17, 24), point(23, 18)], fill="#176B63", width=line_width, joint="curve")
-    for x, y in ((14, 21), (17, 24), (23, 18)):
-        px, py = point(x, y)
-        radius = line_width // 2
-        draw.ellipse((px - radius, py - radius, px + radius, py + radius), fill="#176B63")
-
+    icons = [
+        image.resize((size, size), Image.Resampling.LANCZOS) for size in ICON_SIZES
+    ]
     target.parent.mkdir(parents=True, exist_ok=True)
-    image.resize((256, 256), Image.Resampling.LANCZOS).save(
-        target,
-        format="ICO",
-        sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
-    )
+    icons[0].save(target, format="ICO", append_images=icons[1:])
 
 
 if __name__ == "__main__":

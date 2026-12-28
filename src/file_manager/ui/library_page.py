@@ -102,7 +102,7 @@ class LibraryPage(QWidget):
         stats.setSpacing(12)
         self.total_stat = StatCard("索引文件", "0", "当前工作区受支持的 PDF / PPTX / DOCX")
         self.parsed_stat = StatCard("已解析摘要", "0", "仅保存本地受控摘要", tone="ink")
-        self.archived_stat = StatCard("已归档参考", "0", "不会再次建议归档", tone="green")
+        self.archived_stat = StatCard("已归档参考", "0", "不会再次建议归档", tone="brand")
         self.missing_stat = StatCard("缺失文件", "0", "上次存在、本次未找到", tone="error")
         stats.addWidget(self.total_stat)
         stats.addWidget(self.parsed_stat)
@@ -431,7 +431,7 @@ class LibraryPage(QWidget):
     def _render_detail(self, record: FileRecord) -> None:
         clear_layout(self.detail_layout)
         self.detail_badge.setText("缺失" if record.presence == "missing" else "只读")
-        self.detail_badge.set_tone("error" if record.presence == "missing" else "green")
+        self.detail_badge.set_tone("error" if record.presence == "missing" else "brand")
         filename = record.rel_path.rsplit("/", 1)[-1]
         name = QLabel(filename)
         name.setObjectName("CardTitle")
@@ -446,7 +446,7 @@ class LibraryPage(QWidget):
         badges = QHBoxLayout()
         badges.addWidget(Badge(record.extension.upper(), "neutral"))
         if record.is_archived:
-            badges.addWidget(Badge("已归档参考", "green"))
+            badges.addWidget(Badge("已归档参考", "brand"))
         if record.presence == "missing":
             badges.addWidget(Badge("文件缺失", "error"))
         badges.addStretch(1)
@@ -476,7 +476,7 @@ class LibraryPage(QWidget):
 
         divider = QFrame()
         divider.setFrameShape(QFrame.HLine)
-        divider.setStyleSheet("color: #E2DDD3;")
+        divider.setStyleSheet("color: #2E2E2E;")
         self.detail_layout.addWidget(divider)
         title_caption = QLabel("文档标题")
         title_caption.setObjectName("Subtle")
@@ -494,8 +494,8 @@ class LibraryPage(QWidget):
             excerpt.setTextFormat(Qt.PlainText)
             excerpt.setTextInteractionFlags(Qt.TextSelectableByMouse)
             excerpt.setStyleSheet(
-                "background: #F8F6F0; border: 1px solid #E5E0D6; border-radius: 8px; "
-                "padding: 10px; color: #33414A;"
+                "background: #262626; border: 1px solid #333333; border-radius: 8px; "
+                "padding: 10px; color: #C9C9C9;"
             )
             self.detail_layout.addWidget(excerpt)
         else:

@@ -457,7 +457,14 @@ def summarize_safe(junit_cases: dict[str, dict]) -> list[dict]:
 
 
 def main() -> None:
-    junit_path = REPO_ROOT / "evidence" / "round2_junit.xml"
+    configured_junit = os.environ.get("FILE_MANAGER_JUNIT")
+    junit_path = Path(configured_junit) if configured_junit else REPO_ROOT / "evidence" / "round2_junit.xml"
+    if not junit_path.is_absolute():
+        junit_path = REPO_ROOT / junit_path
+    try:
+        junit_label = junit_path.resolve().relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        junit_label = str(junit_path)
     junit_cases = parse_junit(junit_path)
     safe_cases = summarize_safe(junit_cases)
     batch = run_batch_regression()
@@ -476,7 +483,7 @@ def main() -> None:
             "不代表真实模型语义分类准确率，真实模型评测仍按第一轮方式单独记录。"
         ),
         "junit": {
-            "file": "evidence/round2_junit.xml",
+            "file": junit_label,
             "tests": len(junit_cases),
             "passed": sum(1 for item in junit_cases.values() if item["status"] == "passed"),
             "failed": len(failed_tests),

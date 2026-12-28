@@ -31,9 +31,12 @@ from file_manager.storage.repositories import FileRepository
 
 
 class PlanValidator:
-    def __init__(self, files: FileRepository, duplicates):
+    def __init__(self, files: FileRepository, duplicates, suggestions=None):
         self.files = files
         self.duplicates = duplicates
+        # 可选：把模型提出的“工具箱动作建议”单独落库（不进入 plan_digest，
+        # 因此完全不影响既有审批与执行链路）。
+        self.suggestions = suggestions
 
     def validate(
         self,
@@ -162,6 +165,42 @@ class PlanValidator:
                         expected_mtime_ns=hash_info.mtime_ns,
                         reason=draft_op.reason.strip(),
                         target_adjusted=adjusted,
+                    )
+                )
+            elif draft_op.action == "delete_to_quarantine":
+                # 可恢复的删除：不永久删除，只移入隔离区（与重复隔离同一目录与撤销链路）。
+                normalized_source = record.rel_path.replace("\\", "/")
+                if normalized_source.startswith(INTERNAL_DIR + "/") or normalized_source == INTERNAL_DIR:
+                    errors.append(f"{label}: 不能删除应用内部目录 {INTERNAL_DIR} 中的文件")
+                    continue
+                hash_info = self.duplicates.ensure_hash(record, workspace_root)
+                if not hash_info.sha256:
+                    errors.append(f"{label}: 无法验证完整哈希（{hash_info.error}），不能安排删除")
+                    continue
+                expected_sha = hash_info.sha256
+                try:
+                    target = safe_quarantine_target(workspace_root, task_id, record.rel_path)
+                except WorkspaceError as exc:
+                    errors.append(f"{label}: {exc.message}")
+                    continue
+                if not windows_path_length_ok(target):
+                    errors.append(f"{label}: 隔离目标路径过长，无法安全处理")
+                    continue
+                relative_target = (
+                    Path(INTERNAL_DIR) / "quarantine" / task_id / Path(record.rel_path)
+                ).as_posix()
+                operations.append(
+                    PlanOperation(
+                        id=f"op_{uuid.uuid4().hex}",
+                        sequence_no=index,
+                        file_id=record.id,
+                        action="delete_to_quarantine",
+                        source_rel_path=record.rel_path,
+                        target_rel_path=relative_target,
+                        expected_sha256=expected_sha,
+                        expected_size_bytes=hash_info.size_bytes,
+                        expected_mtime_ns=hash_info.mtime_ns,
+                        reason=draft_op.reason.strip(),
                     )
                 )
             else:
@@ -341,6 +380,13 @@ class PlanValidator:
             )
         if any("课程归属冲突" in item.reason for item in unhandled):
             warnings.append("存在课程归属冲突的同内容文件已列为未处理，请先向用户确认课程。")
+        delete_count = sum(1 for op in operations if op.action == "delete_to_quarantine")
+        if delete_count:
+            warnings.append(
+                f"包含 {delete_count} 个删除动作：文件只会移入隔离区（可恢复），不会永久删除；请逐项核对后再勾选确认。"
+            )
+
+        self._persist_action_suggestions(draft, task_id=task_id, revision=expected_revision)
 
         return ValidatedPlan.with_digest(
             schema_version="1.0",
@@ -361,6 +407,18 @@ class PlanValidator:
             unhandled=unhandled,
             warnings=warnings,
         )
+
+    def _persist_action_suggestions(self, draft: PlanDraft, *, task_id: str, revision: int) -> None:
+        if self.suggestions is None:
+            return
+        payload = [item.model_dump(mode="json") for item in (draft.action_suggestions or [])][:20]
+        try:
+            self.suggestions.replace_for_revision(task_id, revision, payload)
+        except Exception:
+            # 建议只是辅助信息，落库失败不能影响计划本身，但要留下可排查的日志
+            get_logger(__name__).warning(
+                "action_suggestions 落库失败 task=%s revision=%s", task_id, revision, exc_info=True
+            )
 
     def _choose_archive_target(
         self,

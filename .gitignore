@@ -48,3 +48,7 @@ Desktop.ini
 
 # Local assistant memory (private work log, not application source)
 .workbuddy/
+
+# Installer binaries: distributed as GitHub Releases assets, not stored in git
+安装包/
+release/*.exe

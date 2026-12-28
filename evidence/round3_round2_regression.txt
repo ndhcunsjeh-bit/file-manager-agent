@@ -1,0 +1,4 @@
+wrote C:\作业\数智技术基础\个人标志作品\evidence\round2_verification.json
+junit tests=118 passed=118 failed=0 skipped=0
+safe=SAFE-01:passed, SAFE-02:passed, SAFE-03:passed, SAFE-04:passed, SAFE-05:passed, SAFE-06:passed, SAFE-07:passed, SAFE-08:passed, SAFE-09:passed, SAFE-10:passed, SAFE-11:passed, SAFE-12:passed
+batch execute_ms=1680.33 undo_ms=1831.68 ops=26 quarantine=4

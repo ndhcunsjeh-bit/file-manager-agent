@@ -80,10 +80,12 @@ def make_context(tmp_path: Path):
             quarantine_dir=data_root / "cache",
         )
         credentials = overrides.pop("credentials", MemoryCredentialStore())
+        sms_credentials = overrides.pop("sms_credentials", None)
         orchestrator_overrides = overrides.pop("orchestrator_overrides", None) or {}
         return build_context(
             paths=paths,
             credentials=credentials,
+            sms_credentials=sms_credentials,
             orchestrator_overrides=orchestrator_overrides,
         )
 

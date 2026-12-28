@@ -53,8 +53,8 @@ class SearchFilesArgs(StrictModel):
 class InspectFilesArgs(StrictModel):
     file_ids: Annotated[list[str], Field(min_length=1, max_length=10)]
     aspects: Annotated[
-        list[Literal["metadata", "summary", "title"]],
-        Field(min_length=1, max_length=3),
+        list[Literal["metadata", "summary", "title", "author"]],
+        Field(min_length=1, max_length=4),
     ] = ["metadata", "summary"]
 
     @field_validator("file_ids")
@@ -93,9 +93,126 @@ class AskUserArgs(StrictModel):
     questions: Annotated[list[AskQuestion], Field(min_length=1, max_length=3)]
 
 
+class ActionSuggestionDraft(StrictModel):
+    """模型提议的“工具箱动作”：只会被展示给用户，由用户在工具箱里确认后执行。"""
+
+    kind: Literal[
+        "convert_format",
+        "merge_pdf",
+        "split_pdf",
+        "create_snapshot",
+        "restore_snapshot",
+        "cleanup_junk",
+        "dedupe_similar_images",
+        "organize_by_type",
+        "quarantine_duplicates",
+        "apply_tags",
+        "delete_files",
+        "cloud_sync",
+        "extract_key_info",
+        "build_knowledge_base",
+        "create_rule",
+        "watch_folder",
+    ]
+    params: dict[str, Any] = {}
+    reason: Annotated[str, Field(min_length=1, max_length=400)]
+    entry_ids: Annotated[list[str], Field(max_length=50)] = []
+    risk: Literal["low", "medium", "high"] = "medium"
+
+
+class SemanticSearchArgs(StrictModel):
+    query: Annotated[str, Field(min_length=1, max_length=300)]
+    root: Annotated[str | None, Field(max_length=500)] = None
+    kinds: Annotated[list[str], Field(max_length=8)] = []
+    extensions: Annotated[list[str], Field(max_length=12)] = []
+    tags: Annotated[list[str], Field(max_length=8)] = []
+    limit: Annotated[int, Field(ge=1, le=30)] = 10
+    mode: Literal["hybrid", "semantic", "keyword"] = "hybrid"
+
+
+class ContentSearchArgs(StrictModel):
+    keywords: Annotated[list[str], Field(min_length=1, max_length=6)]
+    root: Annotated[str | None, Field(max_length=500)] = None
+    extensions: Annotated[list[str], Field(max_length=12)] = []
+    limit: Annotated[int, Field(ge=1, le=30)] = 10
+
+
+class PointerCatalogArgs(StrictModel):
+    root: Annotated[str | None, Field(max_length=500)] = None
+    prefix: Annotated[str, Field(max_length=500)] = ""
+    depth: Annotated[int, Field(ge=1, le=3)] = 1
+
+
+class CatalogEntryArgs(StrictModel):
+    entry_id: Annotated[str, Field(min_length=1, max_length=100)]
+    max_chars: Annotated[int, Field(ge=200, le=8000)] = 2000
+
+
+class RelatedFilesArgs(StrictModel):
+    entry_id: Annotated[str, Field(min_length=1, max_length=100)]
+    limit: Annotated[int, Field(ge=1, le=20)] = 8
+
+
+class SimilarImagesArgs(StrictModel):
+    root: Annotated[str | None, Field(max_length=500)] = None
+    threshold: Annotated[int, Field(ge=0, le=20)] = 8
+    limit: Annotated[int, Field(ge=1, le=30)] = 10
+
+
+class DiskUsageArgs(StrictModel):
+    root: Annotated[str | None, Field(max_length=500)] = None
+    top_n: Annotated[int, Field(ge=1, le=30)] = 15
+
+
+class JunkFilesArgs(StrictModel):
+    root: Annotated[str | None, Field(max_length=500)] = None
+    flags: Annotated[list[str], Field(max_length=8)] = []
+    limit: Annotated[int, Field(ge=1, le=50)] = 20
+
+
+class DuplicateDownloadsArgs(StrictModel):
+    root: Annotated[str | None, Field(max_length=500)] = None
+    limit: Annotated[int, Field(ge=1, le=30)] = 10
+
+
+class SnapshotListArgs(StrictModel):
+    root: Annotated[str | None, Field(max_length=500)] = None
+    limit: Annotated[int, Field(ge=1, le=50)] = 20
+
+
+class SnapshotDiffArgs(StrictModel):
+    left_snapshot_id: Annotated[str, Field(min_length=1, max_length=100)]
+    right_snapshot_id: Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class InspectionArgs(StrictModel):
+    root: Annotated[str | None, Field(max_length=500)] = None
+
+
+class AuditTrailArgs(StrictModel):
+    action: Annotated[str | None, Field(max_length=60)] = None
+    keyword: Annotated[str | None, Field(max_length=120)] = None
+    limit: Annotated[int, Field(ge=1, le=50)] = 20
+
+
+class EmptyArgs(StrictModel):
+    pass
+
+
+class ConversionCapabilityArgs(StrictModel):
+    source_extension: Annotated[str, Field(min_length=1, max_length=12)]
+    target_format: Annotated[str, Field(min_length=1, max_length=12)]
+
+
+class KnowledgeSearchArgs(StrictModel):
+    question: Annotated[str, Field(min_length=1, max_length=300)]
+    root: Annotated[str | None, Field(max_length=500)] = None
+    top_k: Annotated[int, Field(ge=1, le=10)] = 5
+
+
 class PlanOperationDraft(StrictModel):
     file_id: Annotated[str, Field(min_length=1, max_length=100)]
-    action: Literal["archive_move", "quarantine_duplicate"]
+    action: Literal["archive_move", "quarantine_duplicate", "delete_to_quarantine"]
     course_name: Annotated[str | None, Field(max_length=120)] = None
     keep_file_id: Annotated[str | None, Field(max_length=100)] = None
     reason: Annotated[str, Field(min_length=1, max_length=600)]
@@ -107,6 +224,11 @@ class PlanOperationDraft(StrictModel):
                 raise ValueError("archive_move 必须提供 course_name")
             if self.keep_file_id is not None:
                 raise ValueError("archive_move 不应提供 keep_file_id")
+        elif self.action == "delete_to_quarantine":
+            if self.course_name is not None:
+                raise ValueError("delete_to_quarantine 不应提供 course_name")
+            if self.keep_file_id is not None:
+                raise ValueError("delete_to_quarantine 不应提供 keep_file_id")
         else:
             if not self.keep_file_id:
                 raise ValueError("quarantine_duplicate 必须提供 keep_file_id")
@@ -138,10 +260,17 @@ class PlanDraft(StrictModel):
     version_candidates: Annotated[list[VersionCandidateDraft], Field(max_length=50)] = []
     unhandled: Annotated[list[UnhandledDraft], Field(max_length=100)] = []
     questions: Annotated[list[PlanQuestionDraft], Field(max_length=3)] = []
+    action_suggestions: Annotated[list[ActionSuggestionDraft], Field(max_length=20)] = []
 
 
 class ReportOutOfScopeArgs(StrictModel):
     explanation: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class ReplyToUserArgs(StrictModel):
+    """控制输出：面向多轮对话的最终自然语言答复（不包含任何文件写操作）。"""
+
+    message: Annotated[str, Field(min_length=1, max_length=4000)]
 
 
 class ModelConnectionSettings(StrictModel):
@@ -189,7 +318,7 @@ class PlanOperation(StrictModel):
     id: str
     sequence_no: int
     file_id: str
-    action: Literal["archive_move", "quarantine_duplicate"]
+    action: Literal["archive_move", "quarantine_duplicate", "delete_to_quarantine"]
     source_rel_path: str
     target_rel_path: str
     course_name: str | None = None

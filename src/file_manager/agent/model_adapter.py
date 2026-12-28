@@ -4,8 +4,6 @@ import json
 import time
 from typing import Any, Protocol
 
-import httpx
-
 from file_manager.core.errors import AppError
 from file_manager.core.schemas import (
     ModelReply,
@@ -158,6 +156,8 @@ class OpenAICompatibleAdapter:
             "Authorization": f"Bearer {self.config.api_key}",
             "Content-Type": "application/json",
         }
+        import httpx  # 延迟导入：仅真实请求模型时加载
+
         timeout = httpx.Timeout(
             connect=min(10.0, timeout_seconds),
             read=timeout_seconds,

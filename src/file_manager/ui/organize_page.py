@@ -1,17 +1,20 @@
 from __future__ import annotations
 
+import html
 import json
+import re
 from pathlib import Path
 from collections import defaultdict
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QTextCursor
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSplitter,
@@ -33,6 +36,7 @@ from file_manager.core.schemas import (
 from file_manager.services.execution_service import UndoOutcome
 from file_manager.ui.plan_view import PlanView
 from file_manager.ui.report_view import ReportView
+from file_manager.ui.welcome_page import SendButton
 from file_manager.ui.widgets import (
     Badge,
     Banner,
@@ -51,17 +55,28 @@ TOOL_LABELS = {
     "inspect_files": "查看文件受控摘要",
     "find_exact_duplicates": "计算完整 SHA-256 并查找完全重复",
     "find_version_candidates": "查找疑似不同版本",
+    "semantic_search": "语义检索文件",
+    "search_file_content": "检索文件正文/OCR",
+    "list_pointer_catalog": "查看目录骨架",
+    "read_file_content": "读取文件内容摘要",
+    "recommend_related_files": "推荐相关文件",
+    "find_similar_images": "查找相似图片",
+    "analyze_disk_usage": "分析空间占用",
+    "find_junk_files": "查找临时/缓存/无效文件",
+    "find_duplicate_downloads": "查找重复下载副本",
+    "list_snapshots": "查看版本快照",
+    "diff_snapshots": "对比快照差异",
+    "get_inspection": "主动巡检文件体系",
+    "get_audit_trail": "查询操作审计",
+    "get_system_overview": "读取系统与能力总览",
+    "list_automation_rules": "查看自动化规则",
+    "get_conversion_capability": "查询格式转换能力",
+    "search_knowledge_base": "检索本地知识库",
     "ask_user": "向你提出关键问题",
     "submit_plan": "提交结构化计划",
+    "reply_to_user": "直接回复你",
     "report_out_of_scope": "说明当前能力范围",
 }
-
-SUGGESTIONS = [
-    "把上周的课件按课程归档，重复的只留一份",
-    "先找出上周疑似不同版本的课件，只提醒，不自动清理",
-    "看看上周有哪些课件属于高等数学，拿不准的先问我",
-]
-
 
 def _parse_json(text: str | None) -> dict:
     if not text:
@@ -130,7 +145,7 @@ class TraceView(QWidget):
             if step.step_kind == "tool_call"
             and _parse_json(step.payload_json).get("name") in TOOL_LABELS
             and _parse_json(step.payload_json).get("name")
-            not in {"ask_user", "submit_plan", "report_out_of_scope"}
+            not in {"ask_user", "submit_plan", "reply_to_user", "report_out_of_scope"}
         )
         header = Card(object_name="SubtleCard")
         header.body.setContentsMargins(16, 12, 16, 12)
@@ -140,7 +155,7 @@ class TraceView(QWidget):
         row.addWidget(title)
         row.addStretch(1)
         row.addWidget(Badge(f"{model_rounds} 轮模型决策", "neutral"))
-        row.addWidget(Badge(f"{read_tools} 次只读调用", "green"))
+        row.addWidget(Badge(f"{read_tools} 次只读调用", "brand"))
         header.body.addLayout(row)
         self.layout_.addWidget(header)
 
@@ -159,7 +174,7 @@ class TraceView(QWidget):
                 name = str(payload.get("name") or step.tool_name or "未知工具")
                 title = TOOL_LABELS.get(name, f"未授权工具：{name}")
                 if step.status == "ok":
-                    status_text, tone = "完成", "green"
+                    status_text, tone = "完成", "brand"
                 elif step.status == "rejected":
                     status_text, tone = "已拒绝", "error"
                 else:
@@ -221,7 +236,7 @@ class TraceView(QWidget):
         frame.body.setSpacing(6)
         top = QHBoxLayout()
         index = QLabel(f"{number:02d}")
-        index.setStyleSheet("font-family: Consolas; color: #176B63; font-weight: 700;")
+        index.setStyleSheet("font-family: Consolas; color: #8FB0FF; font-weight: 700;")
         name = QLabel(title)
         name.setStyleSheet("font-weight: 600;")
         name.setWordWrap(True)
@@ -271,11 +286,21 @@ class TraceView(QWidget):
             return f"{count} 个 file_id{extra}"
         if name == "ask_user":
             return f"{len(args.get('questions', []))} 个问题"
+        if name == "reply_to_user":
+            return str(args.get("message", ""))[:120]
         if name == "submit_plan":
             return (
                 f"第 {args.get('revision')} 版，{len(args.get('operations', []))} 项动作，"
                 f"{len(args.get('unhandled', []))} 项未处理"
             )
+        if name in {"semantic_search", "search_knowledge_base"}:
+            return "查询：" + str(args.get("query") or args.get("question") or "")[:80]
+        if name == "search_file_content":
+            return "关键词：" + "、".join(str(item) for item in (args.get("keywords") or [])[:6])
+        if name == "read_file_content":
+            return "entry_id：" + str(args.get("entry_id", ""))[:40]
+        if name == "list_pointer_catalog":
+            return "目录：" + str(args.get("root") or "当前目录") + "，深度 " + str(args.get("depth", 1))
         if name == "report_out_of_scope":
             return str(args.get("explanation", ""))[:120]
         return "无参数"
@@ -313,8 +338,20 @@ class TraceView(QWidget):
             )
         if name == "find_version_candidates":
             return f"发现 {len(result.get('version_candidates', []))} 组疑似不同版本（仅提醒）"
+        if name in {"semantic_search", "search_file_content"}:
+            return f"返回 {len(result.get('results', []))} 条结果" + (f"（共 {result.get('total')} 条匹配）" if result.get("total") is not None else "")
+        if name == "list_pointer_catalog":
+            return f"目录骨架 {len(result.get('nodes', []))} 个节点"
+        if name == "read_file_content":
+            return "已读取正文摘要（" + str(len(result.get("text") or result.get("ocr_text") or "")) + " 字）"
+        if name in {"get_inspection", "get_system_overview", "find_junk_files", "analyze_disk_usage", "find_similar_images"}:
+            return "已返回结构化观察结果"
+        if name == "search_knowledge_base":
+            return f"召回 {len(result.get('contexts', []))} 个片段"
         if name == "ask_user":
             return "任务已进入等待回答"
+        if name == "reply_to_user":
+            return "已直接回复用户"
         if name == "submit_plan":
             return str(result.get("message", "计划已保存"))
         if name == "report_out_of_scope":
@@ -323,40 +360,50 @@ class TraceView(QWidget):
 
 
 class ChatBubble(QFrame):
-    def __init__(self, text: str, role: str, kind: str, timestamp: str = "", payload: dict | None = None, parent=None):
+    """聊天气泡：用户消息为蓝色气泡；助手答复为无底框的纯文本（类似 DeepSeek），文件引用渲染为蓝色可点击链接。"""
+
+    def __init__(self, text: str, role: str, kind: str, timestamp: str = "", payload: dict | None = None, parent=None, *, file_links=None, on_file_click=None):
         super().__init__(parent)
         payload = payload or {}
         is_error = bool(payload.get("is_error"))
         is_cancel = bool(payload.get("is_cancel"))
+        plain_assistant = role == "assistant" and not is_error and kind in {"chat", "text"}
+        self._file_links = list(file_links or [])
+        self._link_map: dict[str, str] = {}
+        self._on_file_click = on_file_click
         if role == "user":
             style = (
-                "QFrame { background: #176B63; border: 1px solid #176B63; border-radius: 12px; }"
-                "QLabel { color: #FFFEFA; background: transparent; border: none; }"
+                "QFrame { background: #3556B8; border: 1px solid #3556B8; border-radius: 12px; }"
+                "QLabel { color: #FFFFFF; background: transparent; border: none; }"
             )
         elif is_error:
             style = (
-                "QFrame { background: #FCE8E8; border: 1px solid #E5B6B8; border-radius: 12px; }"
-                "QLabel { color: #862B31; background: transparent; border: none; }"
+                "QFrame { background: #3A2224; border: 1px solid #6B3A3D; border-radius: 12px; }"
+                "QLabel { color: #F2B8BA; background: transparent; border: none; }"
             )
         elif kind == "question":
             style = (
-                "QFrame { background: #FFF8EA; border: 1px solid #E8C999; border-radius: 12px; }"
-                "QLabel { color: #17222B; background: transparent; border: none; }"
+                "QFrame { background: #3A2F1B; border: 1px solid #6B5636; border-radius: 12px; }"
+                "QLabel { color: #F0D9A6; background: transparent; border: none; }"
             )
         elif kind in {"plan_summary", "report"}:
             style = (
-                "QFrame { background: #E3F0EC; border: 1px solid #B6D3CD; border-radius: 12px; }"
-                "QLabel { color: #143D39; background: transparent; border: none; }"
+                "QFrame { background: #26364F; border: 1px solid #3D5583; border-radius: 12px; }"
+                "QLabel { color: #C9D8F5; background: transparent; border: none; }"
             )
         else:
+            # 助手普通答复：不要灰色底框，像 DeepSeek 一样直接显示在页面背景上
             style = (
-                "QFrame { background: #F1EFE9; border: 1px solid #DDD8CF; border-radius: 12px; }"
-                "QLabel { color: #26343D; background: transparent; border: none; }"
+                "QFrame { background: transparent; border: none; }"
+                "QLabel { color: #E6E6E6; background: transparent; border: none; }"
             )
         self.setStyleSheet(style)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 9, 12, 8)
+        if plain_assistant:
+            layout.setContentsMargins(2, 6, 2, 6)
+        else:
+            layout.setContentsMargins(12, 9, 12, 8)
         layout.setSpacing(4)
         if role == "assistant" and kind in {"question", "plan_summary", "report"}:
             eyebrow = QLabel({
@@ -366,26 +413,135 @@ class ChatBubble(QFrame):
             }.get(kind, ""))
             eyebrow.setStyleSheet("font-size: 11px; font-weight: 700;")
             layout.addWidget(eyebrow)
-        self.body_label = QLabel(text)
+        self.body_label = QLabel()
         self.body_label.setWordWrap(True)
-        self.body_label.setTextFormat(Qt.PlainText)
-        self.body_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.body_label.setMaximumWidth(330)
+        rendered, matched_keys = self._render_text_with_links(text) if (role == "assistant" and self._file_links) else (None, set())
+        if rendered is not None and matched_keys:
+            self.body_label.setTextFormat(Qt.RichText)
+            self.body_label.setText(rendered)
+            self.body_label.setTextInteractionFlags(Qt.TextBrowserInteraction)
+            self.body_label.setOpenExternalLinks(False)
+            self.body_label.linkActivated.connect(self._activate_link)
+        else:
+            self.body_label.setTextFormat(Qt.PlainText)
+            self.body_label.setText(text)
+            self.body_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.body_label.setMaximumWidth(600 if plain_assistant else 430)
         layout.addWidget(self.body_label)
+        # 文本里没精确命中、但按内容匹配到的文件：以蓝色可点击文件链接列在答复下方
+        unmatched = [link for link in self._file_links if link.get("key") not in matched_keys]
+        for link in unmatched[:12]:
+            display = str(link.get("display") or Path(str(link.get("path"))).name)
+            button = QPushButton("📄 " + display)
+            button.setObjectName("FileLinkButton")
+            button.setCursor(Qt.PointingHandCursor)
+            button.setStyleSheet(
+                "QPushButton { color: #6EA8FF; background: transparent; border: none; text-align: left; "
+                "padding: 2px 0; font-weight: 600; } QPushButton:hover { color: #9CC2FF; text-decoration: underline; }"
+            )
+            button.setToolTip("点击打开：" + str(link.get("path") or ""))
+            button.clicked.connect(lambda checked=False, p=str(link.get("path") or ""): self._activate_path(p))
+            layout.addWidget(button, 0, Qt.AlignLeft)
         if timestamp:
             time_label = QLabel(timestamp)
             time_label.setStyleSheet(
                 "font-size: 10px; color: "
-                + ("#DCEFEA" if role == "user" else "#4F5D65")
+                + ("#B9C6E8" if role == "user" else "#8A8A8A")
                 + ";"
             )
             time_label.setAlignment(Qt.AlignRight)
             layout.addWidget(time_label)
 
+    def _render_text_with_links(self, text: str) -> tuple[str, set[str]]:
+        """把答复里的文件名/相对路径替换为蓝色可点击链接（📄 文件名）。"""
+        import html as _html
+        import re as _re
+
+        escaped = _html.escape(text or "")
+        self._link_map = {}
+        matched: set[str] = set()
+        placeholders: dict[str, tuple[str, str]] = {}
+        entries: list[tuple[str, dict]] = []
+        for link in self._file_links:
+            for token in link.get("tokens") or []:
+                if token and len(str(token)) >= 3:
+                    entries.append((str(token), link))
+        entries.sort(key=lambda item: -len(item[0]))
+        for token, link in entries:
+            # 允许模型在扩展名/标点前后多写空格（如“（中文版） .pdf”），仍能匹配到真实文件
+            token_pattern = "".join(
+                (_re.escape(char) if char not in " ._-—:：/\\" else r"\s*" + _re.escape(char) + r"\s*")
+                for char in token
+            )
+            pattern = _re.compile(token_pattern, _re.IGNORECASE)
+            if not pattern.search(escaped):
+                continue
+            placeholder = "\x00FMLINK" + str(len(placeholders)) + "\x00"
+            replaced, count = pattern.subn(placeholder, escaped, count=4)
+            if not count:
+                continue
+            escaped = replaced
+            href = "fmfile://" + str(len(placeholders))
+            self._link_map[href] = str(link.get("path") or "")
+            placeholders[placeholder] = (href, token)
+            matched.add(str(link.get("key") or ""))
+        for placeholder, (href, token) in placeholders.items():
+            anchor = (
+                '<a href="' + href + '" style="color:#6EA8FF; text-decoration:none; font-weight:600;">'
+                + _html.escape("📄 " + token) + "</a>"
+            )
+            escaped = escaped.replace(placeholder, anchor)
+        return escaped, matched
+
+    def _activate_link(self, href: str) -> None:
+        path = self._link_map.get(str(href))
+        if path:
+            self._activate_path(path)
+
+    def _activate_path(self, path: str) -> None:
+        if path and self._on_file_click is not None:
+            self._on_file_click(path)
+
+
+def _list_icon(color: str = "#C9C9C9") -> QIcon:
+    """两条“圆点 + 横线”的列表图标（整理记录）。"""
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    pen = QPen(QColor(color))
+    pen.setWidthF(2.2)
+    pen.setCapStyle(Qt.RoundCap)
+    painter.setPen(pen)
+    painter.setBrush(Qt.NoBrush)
+    for y in (10, 22):
+        painter.drawEllipse(6, y - 2, 4, 4)
+        painter.drawLine(16, y, 26, y)
+    painter.end()
+    return QIcon(pixmap)
+
+
+def _panel_icon(color: str = "#C9C9C9") -> QIcon:
+    """右侧带分栏的矩形图标（显示/隐藏计划与执行面板）。"""
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    pen = QPen(QColor(color))
+    pen.setWidthF(2.0)
+    pen.setJoinStyle(Qt.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.NoBrush)
+    painter.drawRoundedRect(5, 6, 22, 20, 3, 3)
+    painter.drawLine(19, 7, 19, 25)
+    painter.end()
+    return QIcon(pixmap)
+
 
 class OrganizePage(QWidget):
     settings_requested = Signal()
     task_updated = Signal(object)
+    history_requested = Signal()
 
     def __init__(self, context: AppContext, parent=None):
         super().__init__(parent)
@@ -399,6 +555,8 @@ class OrganizePage(QWidget):
         self._activity: str | None = None
         self._active_worker: FunctionWorker | None = None
         self._submitted_text: str | None = None
+        self._right_panel_forced: bool | None = None
+        self._right_tabs_had_content = False
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -406,17 +564,16 @@ class OrganizePage(QWidget):
         root.setContentsMargins(24, 20, 24, 20)
         root.setSpacing(14)
 
+        # 顶部只保留右上角两个图标按钮（类似 DeepSeek/Codex 的列表与面板开关）：
+        # 列表 → 整理记录；分栏 → 显示/隐藏右侧计划与执行面板。
         header = QHBoxLayout()
-        title_col = QVBoxLayout()
-        title_col.setSpacing(3)
-        title = QLabel("整理会话")
-        title.setObjectName("PageTitle")
-        self.subtitle = QLabel("先调查真实文件，必要时追问；经你勾选确认后由本地执行器归档、隔离并支持撤销")
-        self.subtitle.setObjectName("Subtitle")
-        title_col.addWidget(title)
-        title_col.addWidget(self.subtitle)
-        header.addLayout(title_col, 1)
-        header.addWidget(Badge("审批后执行 · 不永久删除", "green"), 0, Qt.AlignTop)
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(6)
+        header.addStretch(1)
+        self.history_button = self._icon_button(_list_icon(), "整理记录", self.history_requested.emit)
+        self.panel_button = self._icon_button(_panel_icon(), "显示计划与执行面板", self._toggle_right_panel)
+        header.addWidget(self.history_button)
+        header.addWidget(self.panel_button)
         root.addLayout(header)
 
         self.splitter = QSplitter(Qt.Horizontal)
@@ -428,14 +585,17 @@ class OrganizePage(QWidget):
         left = Card()
         left.body.setContentsMargins(16, 14, 16, 14)
         left.body.setSpacing(10)
-        left_header = QHBoxLayout()
+        # 空会话时不显示“整理对话 + 等待开始”这一行，只留标题和输入框
+        self.conversation_header = QWidget()
+        left_header = QHBoxLayout(self.conversation_header)
+        left_header.setContentsMargins(0, 0, 0, 0)
         conversation_title = QLabel("整理对话")
         conversation_title.setObjectName("SectionTitle")
         left_header.addWidget(conversation_title)
         left_header.addStretch(1)
         self.stage_badge = Badge("等待开始", "neutral")
         left_header.addWidget(self.stage_badge)
-        left.body.addLayout(left_header)
+        left.body.addWidget(self.conversation_header)
 
         self.chat_scroll = QScrollArea()
         self.chat_scroll.setWidgetResizable(True)
@@ -454,16 +614,31 @@ class OrganizePage(QWidget):
         self.banner = Banner("", "info")
         left.body.addWidget(self.banner)
 
+        self.composer = QFrame()
+        self.composer.setObjectName("DialogComposer")
+        self.composer.setProperty("focused", False)
+        composer_box = QVBoxLayout(self.composer)
+        composer_box.setContentsMargins(14, 12, 12, 10)
+        composer_box.setSpacing(8)
         self.input = QTextEdit()
-        self.input.setPlaceholderText("例如：把上周的课件按课程归档，重复的只留一份")
-        self.input.setFixedHeight(82)
+        self.input.setObjectName("DialogInput")
+        self.input.setPlaceholderText("说说你想让我做些什么…")
+        self.input.setFixedHeight(64)
         self.input.setAcceptRichText(False)
+        self.input.setToolTip("Enter 发送 · Shift+Enter 换行")
         self.input.textChanged.connect(self._update_controls)
-        left.body.addWidget(self.input)
-
-        helper = QLabel("Enter 发送，Shift+Enter 换行")
-        helper.setObjectName("Subtle")
-        left.body.addWidget(helper)
+        self.input.installEventFilter(self)
+        composer_box.addWidget(self.input)
+        composer_bottom = QHBoxLayout()
+        composer_bottom.setSpacing(8)
+        composer_bottom.addStretch(1)
+        self.send_button = SendButton()
+        self.send_button.set_colors("#3A6AE0", "#2A54C4", "#FFFFFF")
+        self.send_button.setToolTip("发送消息（Enter）")
+        self.send_button.clicked.connect(self._primary_clicked)
+        composer_bottom.addWidget(self.send_button, 0, Qt.AlignVCenter)
+        composer_box.addLayout(composer_bottom)
+        left.body.addWidget(self.composer)
 
         controls = QHBoxLayout()
         controls.setSpacing(8)
@@ -481,15 +656,17 @@ class OrganizePage(QWidget):
         controls.addWidget(self.settings_button)
         controls.addStretch(1)
         left.body.addLayout(controls)
+        self.primary_button.setVisible(False)
         self._install_enter_key()
         self.splitter.addWidget(left)
 
         # 右：计划 / 轨迹
         right = QWidget()
+        self.right_panel = right
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
         self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
+        self.tabs.setDocumentMode(False)
         self.plan_view = PlanView()
         self.report_view = ReportView(interactive=True)
         self.trace_view = TraceView()
@@ -501,7 +678,10 @@ class OrganizePage(QWidget):
         self.splitter.setStretchFactor(0, 4)
         self.splitter.setStretchFactor(1, 6)
         self.splitter.setSizes([430, 650])
+        self.right_panel.setVisible(False)
+        self.splitter.setHandleWidth(0)
         self.plan_view.confirm_requested.connect(self._confirm_execute)
+        self.plan_view.action_requested.connect(self._run_suggested_action)
         self.report_view.undo_requested.connect(self._undo_clicked)
         self.report_view.retry_requested.connect(self._retry_execution)
         self.report_view.open_archive_requested.connect(lambda: self._open_workspace_dir("archive"))
@@ -509,6 +689,142 @@ class OrganizePage(QWidget):
             lambda: self._open_workspace_dir("quarantine")
         )
         self.report_view.new_task_requested.connect(self._new_task)
+
+    @staticmethod
+    def _icon_button(icon: QIcon, tooltip: str, slot) -> QPushButton:
+        button = QPushButton()
+        button.setFixedSize(32, 32)
+        button.setIcon(icon)
+        button.setIconSize(QSize(20, 20))
+        button.setCursor(Qt.PointingHandCursor)
+        button.setToolTip(tooltip)
+        button.setStyleSheet(
+            "QPushButton { background: transparent; border: none; border-radius: 7px; padding: 5px; }"
+            "QPushButton:hover { background: #2A2A2A; }"
+            "QPushButton:pressed { background: #333333; }"
+        )
+        button.clicked.connect(slot)
+        return button
+
+    def _toggle_right_panel(self) -> None:
+        self._right_panel_forced = self.right_panel.isHidden()
+        if self._right_panel_forced and not (self.current_plan or self.current_report):
+            # 没有计划/执行结果时，面板只展示调查轨迹，不展示“计划会显示在这里”的空状态
+            self.tabs.setCurrentWidget(self.trace_view)
+        self._sync_right_panel()
+
+    def _sync_right_panel(self) -> None:
+        """计划/执行面板：有内容时自动出现；纯聊天/已答复时隐藏（除非用户用右上角图标手动展开）。"""
+        has_content = bool(self.current_plan or self.current_report)
+        if has_content:
+            show = self._right_panel_forced is not False
+        else:
+            show = self._right_panel_forced is True
+        # 纯对话（没有计划/执行结果）时不显示“计划预览/执行结果”空状态页，只保留调查轨迹可手动查看
+        try:
+            self.tabs.setTabVisible(0, has_content)
+            self.tabs.setTabVisible(1, has_content)
+        except Exception:
+            pass
+        if has_content and not self._right_tabs_had_content:
+            # 从纯对话切换到“有可执行计划/执行报告”时，自动选中对应标签页
+            self.tabs.setCurrentWidget(self.report_view if self.current_report is not None else self.plan_view)
+        self._right_tabs_had_content = has_content
+        was_visible = not self.right_panel.isHidden()
+        self.right_panel.setVisible(show)
+        self.splitter.setHandleWidth(10 if show else 0)
+        if show and has_content and not was_visible and self._right_panel_forced is None:
+            self.splitter.setSizes([460, 760])
+        if show and not has_content:
+            self.tabs.setCurrentWidget(self.trace_view)
+        self.panel_button.setToolTip("隐藏计划与执行面板" if show else "显示计划与执行面板")
+
+    def _message_file_links(self, message: AgentMessage) -> list[dict]:
+        """从助手答复里找出被提到的当前工作区文件（仅用于渲染蓝色可点击链接，不改动文本语义）。"""
+        if message.role != "assistant" or message.kind not in {"chat", "text", "report", "plan_summary"}:
+            return []
+        if self.workspace is None:
+            return []
+        content = message.content or ""
+        if not content.strip():
+            return []
+        root = Path(self.workspace.root_path)
+
+        def norm(value: str) -> str:
+            return re.sub(r"[\s《》〈〉()（）\[\]【】“”\"'·,，.。:：;；_\-—]+", "", (value or "").lower())
+
+        norm_text = norm(content)
+        candidates: dict[str, dict] = {}
+        try:
+            for record in self.context.file_repo.list_all(self.workspace.id):
+                if record.presence != "present":
+                    continue
+                path = root / record.rel_path
+                key = str(path.resolve()).casefold()
+                candidates.setdefault(
+                    key,
+                    {
+                        "key": key,
+                        "display": record.rel_path,
+                        "path": str(path),
+                        "tokens": [record.rel_path, Path(record.rel_path).name],
+                    },
+                )
+        except Exception:
+            pass
+        try:
+            for entry in self.context.capabilities.catalog_repo.query(root_path=str(root), limit=2000):
+                if not entry.present:
+                    continue
+                path = Path(entry.root_path) / entry.rel_path
+                key = str(path.resolve()).casefold()
+                candidates.setdefault(
+                    key,
+                    {
+                        "key": key,
+                        "display": entry.rel_path,
+                        "path": str(path),
+                        "tokens": [entry.rel_path, entry.name],
+                    },
+                )
+        except Exception:
+            pass
+        if not candidates:
+            # 目录索引尚未建立时的兜底：浅层扫描工作区文件名（跳过内部目录与依赖目录）
+            try:
+                for path in root.rglob("*"):
+                    if len(candidates) >= 500:
+                        break
+                    if not path.is_file():
+                        continue
+                    if any(part in {".file_manager", ".git", "node_modules", "__pycache__", ".venv", "venv"} for part in path.parts):
+                        continue
+                    rel = path.relative_to(root).as_posix()
+                    key = str(path.resolve()).casefold()
+                    candidates.setdefault(
+                        key,
+                        {"key": key, "display": rel, "path": str(path), "tokens": [rel, path.name]},
+                    )
+            except Exception:
+                pass
+        matched: list[dict] = []
+        for link in candidates.values():
+            if not Path(link["path"]).exists():
+                continue
+            normalized_tokens = [norm(token) for token in link["tokens"] if len(norm(token)) >= 3]
+            if any(token in norm_text for token in normalized_tokens):
+                matched.append(link)
+        matched.sort(key=lambda item: (-len(norm(item["display"])), str(item["display"])))
+        return matched[:12]
+
+    def _open_chat_file(self, path: str) -> None:
+        target = Path(str(path))
+        if not target.exists():
+            self.banner.set_message("文件已不在原位置，可能已被移动或删除：" + str(target), "warn")
+            return
+        opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        if not opened:
+            self.banner.set_message("无法用默认程序打开：" + str(target), "warn")
 
     def _install_enter_key(self) -> None:
         from PySide6.QtCore import QEvent
@@ -528,6 +844,25 @@ class OrganizePage(QWidget):
         self.input.keyPressEvent = key_press  # type: ignore[method-assign]
         del QEvent, QApplication
 
+    def eventFilter(self, watched, event) -> bool:
+        from PySide6.QtCore import QEvent
+
+        if watched is getattr(self, "_hero_panel", None):
+            if event.type() == QEvent.Type.Resize:
+                self._layout_hero()
+            return super().eventFilter(watched, event)
+        if watched is self.input and event.type() in (
+            QEvent.Type.FocusIn,
+            QEvent.Type.FocusOut,
+        ):
+            focused = event.type() == QEvent.Type.FocusIn
+            if self.composer.property("focused") != focused:
+                self.composer.setProperty("focused", focused)
+                style = self.composer.style()
+                style.unpolish(self.composer)
+                style.polish(self.composer)
+        return super().eventFilter(watched, event)
+
     def set_workspace(self, workspace: WorkspaceRecord | None) -> None:
         self.workspace = workspace
         self.task = None
@@ -536,6 +871,7 @@ class OrganizePage(QWidget):
         self._busy = False
         self._activity = None
         self._active_worker = None
+        self._right_panel_forced = None
         self.input.clear()
         self.banner.clear()
         self._render_chat()
@@ -563,18 +899,25 @@ class OrganizePage(QWidget):
             return "answer"
         if self.task.status == "plan_ready":
             return "adjust"
+        has_execution = self.context.execution_service.has_execution(self.task.id)
         if self.task.status in {"completed", "partially_completed"}:
+            payload = _parse_json(self.task.result_json)
+            if self.task.status == "completed" and not has_execution and payload.get("kind") == "chat":
+                return "chat"
             return "report"
         if self.task.status == "failed":
-            if self.context.execution_service.has_execution(self.task.id):
+            if has_execution:
                 return "report"
-            return "retry"
+            if self.task.error_code == "MODEL_NOT_CONFIGURED":
+                return "retry"
+            # 规划失败/轮数上限/模型输出异常后，可以直接用自然语言继续说
+            return "chat"
+        if self.task.status == "cancelled":
+            if has_execution:
+                return "report"
+            return "chat"
         if self.task.status == "planning":
             return "planning"
-        if self.task.status == "cancelled":
-            if self.context.execution_service.has_execution(self.task.id):
-                return "report"
-            return "new"
         if self.task.status == "executing":
             if self.context.execution_service.has_execution(self.task.id):
                 return "report"
@@ -591,7 +934,7 @@ class OrganizePage(QWidget):
             return
         text = self.input.toPlainText().strip()
         if not text:
-            self.banner.set_message("请先输入你的整理要求或回答。", "warn")
+            self.banner.set_message("请先输入你想让我做的事或回答。", "warn")
             return
         if self.workspace is None:
             self.banner.set_message("请先选择工作区。", "warn")
@@ -636,6 +979,20 @@ class OrganizePage(QWidget):
                 ),
                 initial_stage="修订计划",
                 initial_detail="正在根据你的调整重新调查，旧计划将失效",
+                activity="planning",
+            )
+        elif mode == "chat":
+            assert self.task is not None
+            task_id = self.task.id
+            self._launch(
+                lambda progress, event: self.context.orchestrator.continue_chat(
+                    task_id,
+                    text,
+                    progress=progress,
+                    cancel_event=event,
+                ),
+                initial_stage="继续思考",
+                initial_detail="正在结合上文继续回答",
                 activity="planning",
             )
         self.input.clear()
@@ -684,7 +1041,7 @@ class OrganizePage(QWidget):
         self.stage_badge.set_tone(
             "amber"
             if stage not in {"计划已就绪"}
-            else "green"
+            else "brand"
         )
         if isinstance(info, dict) and info.get("total"):
             total = int(info.get("total") or 0)
@@ -714,9 +1071,13 @@ class OrganizePage(QWidget):
         self._render_chat()
         self._render_task_state()
         if self.task and self.task.status == "plan_ready":
+            self._right_panel_forced = None
             self.tabs.setCurrentIndex(0)
+            self._sync_right_panel()
         elif self.task and self.context.execution_service.has_execution(self.task.id):
+            self._right_panel_forced = None
             self.tabs.setCurrentIndex(1)
+            self._sync_right_panel()
             tone = "success" if self.task.status == "completed" else (
                 "warn" if self.task.status in {"partially_completed", "cancelled"} else "error"
             )
@@ -725,7 +1086,7 @@ class OrganizePage(QWidget):
             if activity == "executing":
                 self.stage_badge.setText(self.current_report["title"] if self.current_report else "执行结束")
                 self.stage_badge.set_tone(
-                    "green" if self.task.status == "completed" else (
+                    "brand" if self.task.status == "completed" else (
                         "amber" if self.task.status == "partially_completed" else "error"
                     )
                 )
@@ -900,7 +1261,7 @@ class OrganizePage(QWidget):
                     "部分恢复" if outcome.status == "partial" else "撤销失败"
                 )
             )
-            self.stage_badge.set_tone("green" if outcome.status == "completed" else tone)
+            self.stage_badge.set_tone("brand" if outcome.status == "completed" else tone)
         self._render_chat()
         self._render_task_state()
         self.tabs.setCurrentIndex(1)
@@ -989,6 +1350,7 @@ class OrganizePage(QWidget):
         self.current_plan = None
         self.current_report = None
         self._activity = None
+        self._right_panel_forced = None
         self.input.clear()
         self.banner.clear()
         self._render_chat()
@@ -998,6 +1360,7 @@ class OrganizePage(QWidget):
     def _render_chat(self) -> None:
         clear_layout(self.chat_layout)
         messages = self._messages()
+        self.conversation_header.setVisible(bool(messages) or self.task is not None)
         if not messages:
             self.chat_layout.addWidget(self._empty_conversation())
             self.chat_layout.addStretch(1)
@@ -1010,6 +1373,8 @@ class OrganizePage(QWidget):
                 message.kind,
                 _short_time(message.created_at),
                 payload,
+                file_links=self._message_file_links(message),
+                on_file_click=self._open_chat_file,
             )
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
@@ -1031,34 +1396,106 @@ class OrganizePage(QWidget):
         )
 
     def _empty_conversation(self) -> QWidget:
+        """空会话：只留一句居中的问题，其余说明都收进输入框提示。"""
         panel = QWidget()
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(4, 20, 4, 12)
-        layout.setSpacing(10)
-        title = QLabel("先说说你想整理什么")
-        title.setObjectName("SectionTitle")
+        layout.setSpacing(0)
+        layout.addStretch(1)
+        title = QLabel(self._greeting_text())
+        title.setObjectName("OrganizeHeroTitle")
         title.setAlignment(Qt.AlignCenter)
-        body = QLabel(
-            "Agent 会先只读调查真实文件，必要时向你追问，再给出可核对的计划。\n"
-            "任何移动或隔离都必须由你在预览中勾选并确认后才会执行；\n"
-            "完全重复只按完整哈希判断，疑似不同版本只提醒，隔离不删除文件。"
-        )
-        body.setObjectName("Subtle")
-        body.setWordWrap(True)
-        body.setAlignment(Qt.AlignCenter)
+        title.setWordWrap(True)
+        self._hero_title = title
         layout.addWidget(title)
-        layout.addWidget(body)
-        layout.addSpacing(4)
-        for suggestion in SUGGESTIONS:
-            button = make_button(suggestion, "SuggestionChip")
-            button.clicked.connect(lambda checked=False, value=suggestion: self._fill_input(value))
-            layout.addWidget(button)
+        layout.addStretch(1)
+        self._hero_panel = panel
+        panel.installEventFilter(self)
         return panel
 
-    def _fill_input(self, text: str) -> None:
-        self.input.setPlainText(text)
-        self.input.moveCursor(QTextCursor.MoveOperation.End)
-        self.input.setFocus()
+    def _greeting_text(self) -> str:
+        """空会话问候：已登录显示“昵称，你想让我做些什么？”，未登录显示“你想让我做些什么？”。"""
+        user = None
+        try:
+            user = self.context.account_service.current_user()
+        except Exception:
+            user = None
+        if user is not None:
+            name = str(getattr(user, "nickname", "") or "").strip() or str(getattr(user, "display_name", "") or "").strip()
+            if name:
+                return f"{name}，你想让我做些什么？"
+        return "你想让我做些什么？"
+
+    def refresh_greeting(self) -> None:
+        """登录/退出登录后刷新空会话问候语。"""
+        if self.task is None:
+            self._render_chat()
+            self._update_controls()
+        elif getattr(self, "_hero_title", None) is not None:
+            self._hero_title.setText(self._greeting_text())
+
+    def _layout_hero(self) -> None:
+        """空态只剩一行标题，交给布局自适应，这里不再手工算宽度。"""
+        return
+
+    # ------------------------------------------------------------ 工具箱动作建议
+    def _plan_suggestions(self) -> list[dict]:
+        """读取模型在本次计划修订里提出的工具箱动作建议（单独存放，不影响计划摘要）。"""
+        if self.task is None or self.current_plan is None:
+            return []
+        try:
+            return self.context.capabilities.suggestion_repo.list_for(
+                self.task.id, self.current_plan.plan_revision
+            )
+        except Exception:
+            return []
+
+    def _run_suggested_action(self, suggestion: dict) -> None:
+        caps = self.context.capabilities
+        labels = caps.suggestion_labels()
+        label = str(labels.get(suggestion.get("kind"), suggestion.get("kind")))
+        try:
+            preview = caps.run_suggestion(suggestion, confirmed=False)
+        except AppError as exc:
+            self.banner.set_message(exc.message if hasattr(exc, "message") else str(exc), "error")
+            return
+        except Exception as exc:
+            self.banner.set_message("预览失败：" + str(exc), "error")
+            return
+        summary = json.dumps(preview, ensure_ascii=False, default=str)
+        if len(summary) > 1200:
+            summary = summary[:1200] + "…"
+        answer = QMessageBox.question(
+            self,
+            "确认执行：" + label,
+            "模型建议：" + str(suggestion.get("reason") or "") + "\n\n预览结果：\n" + summary
+            + "\n\n确认执行吗？会改动文件的操作都可以撤销或从隔离目录恢复。",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        suggestion_id = str(suggestion.get("id") or "")
+
+        def work(progress, cancel):
+            del progress, cancel
+            return caps.run_suggestion(suggestion, confirmed=True)
+
+        def done(payload):
+            if suggestion_id:
+                caps.suggestion_repo.mark(suggestion_id, "executed")
+            text = json.dumps(payload, ensure_ascii=False, default=str)
+            if len(text) > 900:
+                text = text[:900] + "…"
+            self.banner.set_message(label + " 已执行：" + text, "success" if payload.get("ok", True) else "warn")
+            self._render_task_state()
+
+        def fail(exc):
+            if suggestion_id:
+                caps.suggestion_repo.mark(suggestion_id, "failed")
+            self.banner.set_message(label + " 执行失败：" + str(exc), "error")
+
+        start_worker(self, work, on_success=done, on_error=fail)
 
     def _render_task_state(self) -> None:
         self.current_plan = None
@@ -1076,6 +1513,8 @@ class OrganizePage(QWidget):
             self.plan_view.render_plan(
                 self.current_plan,
                 selectable=(self.task is not None and self.task.status == "plan_ready" and not self._busy),
+                suggestions=self._plan_suggestions(),
+                suggestion_labels=self.context.capabilities.suggestion_labels(),
             )
         else:
             self.plan_view.show_empty()
@@ -1094,6 +1533,7 @@ class OrganizePage(QWidget):
             self.trace_view.show_empty()
         self._update_header_state()
         self._update_controls()
+        self._sync_right_panel()
 
     def _update_header_state(self) -> None:
         if self._busy:
@@ -1104,13 +1544,13 @@ class OrganizePage(QWidget):
         )
         mapping = {
             None: ("等待开始", "neutral"),
-            "plan_ready": ("计划就绪", "green"),
+            "plan_ready": ("计划就绪", "brand"),
             "needs_input": ("等待回答", "amber"),
             "failed": ("已安全停止", "error"),
             "cancelled": ("已停止", "neutral"),
             "planning": ("调查中", "amber"),
             "executing": ("执行中", "amber"),
-            "completed": ("全部完成", "green"),
+            "completed": ("全部完成", "brand"),
             "partially_completed": ("部分完成", "amber"),
         }
         text, tone = mapping.get(status, ("等待开始", "neutral"))
@@ -1120,7 +1560,10 @@ class OrganizePage(QWidget):
                 text = "已停止后续"
                 tone = "neutral"
             elif payload.get("out_of_scope"):
-                text = "超出首版范围"
+                text = "超出范围"
+        if status == "completed" and payload.get("kind") == "chat":
+            text = "已停止调查" if payload.get("limit_reached") else "已答复"
+            tone = "amber" if payload.get("limit_reached") else "brand"
         if status == "completed" and self.current_report:
             text = self.current_report.get("title", text)
         elif status in {"partially_completed", "failed"} and has_report and self.current_report:
@@ -1156,7 +1599,7 @@ class OrganizePage(QWidget):
             self.banner.set_message(self.current_report.get("conclusion", ""), tone)
         elif status == "cancelled":
             if payload.get("out_of_scope"):
-                self.banner.set_message("这是首版能力范围说明，没有修改文件。你可以换一个课件整理要求重新开始。", "neutral")
+                self.banner.set_message("这是能力范围说明，没有修改文件。你可以继续追问，或换一个文件管理要求。", "neutral")
             else:
                 self.banner.set_message("已停止本次整理，文件保持不变。可以输入新的要求重新开始。", "neutral")
         elif not self._busy:
@@ -1200,10 +1643,11 @@ class OrganizePage(QWidget):
             return
         self.input.setEnabled(True)
         labels = {
-            "new": ("发送要求", "例如：把上周的课件按课程归档，重复的只留一份"),
+            "new": ("发送消息", "说说你想让我做些什么…例如：找到上周的预算表、整理下载文件夹、清理重复文件"),
             "answer": ("回答并继续", "输入你对上面问题的回答…"),
             "adjust": ("提交调整并重新规划", "说明要改什么，例如：把这份课件归到另一门课…（会生成新修订，旧审批失效）"),
             "retry": ("重试当前任务", "当前任务已安全停止，可点击重试或新建整理"),
+            "chat": ("发送消息", "继续追问，例如：把第二个删掉 / 再看上周的 / 只要文档…"),
         }
         label, placeholder = labels.get(mode, labels["new"])
         self.primary_button.setText(label)
@@ -1211,7 +1655,7 @@ class OrganizePage(QWidget):
         self.cancel_button.setVisible(mode in {"answer", "adjust"})
         self.cancel_button.setEnabled(True)
         self.cancel_button.setText("取消本次计划" if mode == "adjust" else "停止本次整理")
-        self.new_button.setVisible(mode == "retry")
+        self.new_button.setVisible(mode in {"retry", "chat"})
         self.settings_button.setVisible(
             mode == "retry"
             and self.task is not None
@@ -1222,4 +1666,6 @@ class OrganizePage(QWidget):
             self.primary_button.setEnabled(True)
         else:
             self.primary_button.setEnabled(has_text)
+        self.send_button.setEnabled(self.primary_button.isEnabled())
+        self.send_button.setToolTip(self.primary_button.text() or "发送消息")
 

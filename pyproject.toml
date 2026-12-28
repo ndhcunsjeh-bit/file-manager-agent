@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "file-manager-agent"
-version = "1.0.0"
-description = "面向大学生的 Windows 桌面课件整理 Agent：完整体验与安全执行版"
+version = "1.4.3"
+description = "面向大学生的 Windows 桌面文件管理 Agent：课件整理、智能检索、清理去重、版本快照、自动化与云同步"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -33,6 +33,9 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"file_manager" = ["assets/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

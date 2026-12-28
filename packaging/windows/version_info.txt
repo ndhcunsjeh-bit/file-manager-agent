@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 0, 0),
-    prodvers=(1, 0, 0, 0),
+    filevers=(1, 4, 1, 0),
+    prodvers=(1, 4, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -16,12 +16,12 @@ VSVersionInfo(
           '080404b0',
           [
             StringStruct('CompanyName', 'FileManagerAgent'),
-            StringStruct('FileDescription', '文件管理器 · 课件整理 Agent'),
-            StringStruct('FileVersion', '1.0.0'),
+            StringStruct('FileDescription', '文件管理器 · 个人文件智能管理 Agent'),
+            StringStruct('FileVersion', '1.4.3'),
             StringStruct('InternalName', 'FileManager'),
             StringStruct('OriginalFilename', 'FileManager.exe'),
             StringStruct('ProductName', '文件管理器'),
-            StringStruct('ProductVersion', '1.0.0')
+            StringStruct('ProductVersion', '1.4.3')
           ]
         )
       ]

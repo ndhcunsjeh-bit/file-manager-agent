@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 import uuid
@@ -52,6 +53,9 @@ from file_manager.storage.repositories import FileRepository, TaskRepository, Wo
 ProgressCallback = Callable[[str, str, dict[str, Any] | None], None]
 AdapterFactory = Callable[[ResolvedProviderConfig], ModelAdapter]
 ProbeFunction = Callable[[ResolvedProviderConfig], ModelTestResult]
+_UNVERIFIED_CHANGE_PATTERN = re.compile(
+    r"(?:已经|已)(?:帮你|为你|给你)?(?:整理|删除|移动|归档|隔离|清理|改好|处理好|重命名)|已删除|已移动|已归档|已隔离"
+)
 
 
 def _noop_progress(stage: str, detail: str, info: dict[str, Any] | None = None) -> None:
@@ -327,6 +331,52 @@ class AgentOrchestrator:
             cancel_event=cancel_event,
         )
 
+    def continue_chat(
+        self,
+        task_id: str,
+        message: str,
+        *,
+        progress: ProgressCallback | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> TaskRecord:
+        """在已结束（已回答/已停止/失败）的对话任务里继续追问，保留完整上下文。"""
+        text = (message or "").strip()
+        if not text:
+            raise ValueError("消息不能为空")
+        task = self.tasks.get(task_id)
+        if task.id in self._active_cancel:
+            raise AppError("TASK_BUSY", "当前对话正在处理中")
+        if task.status not in {"completed", "cancelled", "failed"}:
+            raise AppError("TASK_STATE_INVALID", "当前状态不能继续对话；待确认计划请直接提交调整，等待回答请直接回答")
+        if self.approvals is not None and self.approvals.get_approved_for_task(task_id) is not None:
+            raise AppError(
+                "TASK_HAS_EXECUTION",
+                "本次任务已有审批/执行记录；为保证旧账本可以撤销，请点击“新建整理”开始新的对话。",
+            )
+        try:
+            config = self.settings.resolve_ready_config()
+        except SettingsError as exc:
+            return self._fail(task_id, "MODEL_NOT_CONFIGURED", exc.message)
+        run_id = f"run_{uuid.uuid4().hex}"
+        next_revision = max(1, task.plan_revision + 1)
+        self.tasks.begin_chat_turn(
+            task_id,
+            text,
+            run_id=run_id,
+            next_revision=next_revision,
+            model_provider=config.provider_name,
+            model_name=config.model_name,
+        )
+        return self._run_loop(
+            task_id,
+            run_id=run_id,
+            candidate_revision=next_revision,
+            config=config,
+            progress=progress or _noop_progress,
+            cancel_event=cancel_event,
+            history_mode=True,
+        )
+
     def cancel_task(self, task_id: str) -> TaskRecord:
         with self._lock:
             event = self._active_cancel.get(task_id)
@@ -352,6 +402,7 @@ class AgentOrchestrator:
         config: ResolvedProviderConfig,
         progress: ProgressCallback,
         cancel_event: threading.Event | None,
+        history_mode: bool = False,
     ) -> TaskRecord:
         logger = get_logger(__name__, task_id)
         event = cancel_event or threading.Event()
@@ -395,14 +446,23 @@ class AgentOrchestrator:
                 if task.plan_revision > 0
                 else None
             )
-            messages = self._build_messages(
-                task=task,
-                workspace_display_name=workspace.display_name,
-                run_steps=run_steps,
-                now=run_now,
-                candidate_revision=candidate_revision,
-                previous_plan=previous_plan,
-            )
+            if history_mode:
+                messages = self._build_chat_messages(
+                    task=task,
+                    workspace_display_name=workspace.display_name,
+                    candidate_revision=candidate_revision,
+                    previous_plan=previous_plan,
+                    now=run_now,
+                )
+            else:
+                messages = self._build_messages(
+                    task=task,
+                    workspace_display_name=workspace.display_name,
+                    run_steps=run_steps,
+                    now=run_now,
+                    candidate_revision=candidate_revision,
+                    previous_plan=previous_plan,
+                )
             tools = model_tool_definitions()
             rounds_used = sum(1 for step in run_steps if step.step_kind == "model_response")
             tools_used = sum(
@@ -433,7 +493,19 @@ class AgentOrchestrator:
                 if elapsed >= self.timeout_seconds:
                     return self._fail(task_id, "PLANNING_TIMEOUT")
                 if rounds_used >= self.max_model_rounds:
-                    return self._fail(task_id, "LIMIT_ROUNDS")
+                    message = (
+                        f"已达到本次对话的最大调查轮数（{self.max_model_rounds} 轮），为避免循环先停在这里。"
+                        f"本轮已完成 {tools_used} 次只读调查，没有改动任何文件。"
+                        "你可以把要求说得更具体一些，或继续追问，我会接着处理。"
+                    )
+                    progress("已到轮数上限", "已停止继续调查并给出说明", {"limit_reached": True})
+                    return self._finish_chat(
+                        task_id,
+                        message,
+                        run_id=run_id,
+                        candidate_revision=candidate_revision,
+                        limit_reached=True,
+                    )
                 remaining = max(0.05, self.timeout_seconds - elapsed)
                 stage = "理解要求" if tools_used == 0 else "拟定计划"
                 detail = (
@@ -501,8 +573,31 @@ class AgentOrchestrator:
                 rounds_used += 1
 
                 if len(reply.tool_calls) == 0:
-                    invalid_count += 1
-                    reason = "每次回复必须且只能返回一个结构化工具调用，不能用普通文本代替"
+                    content = (reply.content or "").strip()
+                    if not content:
+                        invalid_count += 1
+                        self.tasks.add_step(
+                            task_id,
+                            run_id=run_id,
+                            plan_revision=candidate_revision,
+                            step_kind="model_response",
+                            tool_name=None,
+                            payload={
+                                "content": "",
+                                "tool_calls": [],
+                                "invalid_output": True,
+                                "reason": "EMPTY_OUTPUT",
+                            },
+                            status="error",
+                        )
+                        messages.append({"role": "assistant", "content": "（空回复）"})
+                        messages.append(
+                            {"role": "user", "content": "上一轮没有返回内容；请调用工具继续调查，或直接用文字给出答复。"}
+                        )
+                        last_invalid_code = "INVALID_MODEL_OUTPUT"
+                        if invalid_count >= self.max_invalid_outputs:
+                            return self._fail(task_id, "INVALID_MODEL_OUTPUT")
+                        continue
                     self.tasks.add_step(
                         task_id,
                         run_id=run_id,
@@ -510,48 +605,23 @@ class AgentOrchestrator:
                         step_kind="model_response",
                         tool_name=None,
                         payload={
-                            "content": reply.content[:4000],
+                            "content": content[:4000],
                             "tool_calls": [],
-                            "invalid_output": True,
-                            "reason": "NO_TOOL_CALL",
+                            "finish_reason": reply.raw_finish_reason,
+                            "usage": reply.usage,
                         },
-                        status="error",
+                        status="ok",
                     )
-                    messages.append({"role": "assistant", "content": reply.content or "（未调用工具）"})
-                    messages.append({"role": "user", "content": f"上一轮输出无效：{reason}。"})
-                    last_invalid_code = "INVALID_MODEL_OUTPUT"
-                    if invalid_count >= self.max_invalid_outputs:
-                        return self._fail(task_id, "INVALID_MODEL_OUTPUT")
-                    continue
-                if len(reply.tool_calls) != 1:
-                    invalid_count += 1
-                    reason = "每次只允许一个工具调用"
-                    self.tasks.add_step(
-                        task_id,
-                        run_id=run_id,
-                        plan_revision=candidate_revision,
-                        step_kind="model_response",
-                        tool_name=None,
-                        payload={
-                            "content": reply.content[:4000],
-                            "tool_calls": [
-                                {"id": call.id, "name": call.name, "arguments": call.arguments}
-                                for call in reply.tool_calls
-                            ],
-                            "invalid_output": True,
-                            "reason": "MULTIPLE_TOOL_CALLS",
-                        },
-                        status="error",
+                    return self._finish_chat(
+                        task_id, content, run_id=run_id, candidate_revision=candidate_revision
                     )
-                    messages.append({"role": "assistant", "content": reply.content or "（返回了多个工具调用）"})
-                    messages.append({"role": "user", "content": f"上一轮输出无效：{reason}，请重新决定。"})
-                    last_invalid_code = "INVALID_MODEL_OUTPUT"
-                    if invalid_count >= self.max_invalid_outputs:
-                        return self._fail(task_id, "INVALID_MODEL_OUTPUT")
-                    continue
 
-                call = reply.tool_calls[0]
-                arguments_raw = call.arguments if isinstance(call.arguments, str) else canonical_json(call.arguments)
+                # DeepSeek / OpenAI 风格：一条回复可以同时调用多个工具。
+                calls = list(reply.tool_calls[:8])
+                call_payloads: list[dict[str, Any]] = []
+                for item in calls:
+                    raw_args = item.arguments if isinstance(item.arguments, str) else canonical_json(item.arguments)
+                    call_payloads.append({"id": item.id, "name": item.name, "arguments": raw_args})
                 self.tasks.add_step(
                     task_id,
                     run_id=run_id,
@@ -560,9 +630,7 @@ class AgentOrchestrator:
                     tool_name=None,
                     payload={
                         "content": reply.content[:4000],
-                        "tool_calls": [
-                            {"id": call.id, "name": call.name, "arguments": arguments_raw}
-                        ],
+                        "tool_calls": call_payloads,
                         "finish_reason": reply.raw_finish_reason,
                         "usage": reply.usage,
                     },
@@ -574,113 +642,343 @@ class AgentOrchestrator:
                         "content": reply.content or None,
                         "tool_calls": [
                             {
-                                "id": call.id,
+                                "id": item["id"],
                                 "type": "function",
-                                "function": {"name": call.name, "arguments": arguments_raw},
+                                "function": {"name": item["name"], "arguments": item["arguments"]},
                             }
+                            for item in call_payloads
                         ],
                     }
                 )
-
-                is_read_tool = call.name in READ_ONLY_TOOLS
-                if is_read_tool:
-                    if tools_used >= self.max_tool_calls:
-                        self.tasks.add_step(
-                            task_id,
-                            run_id=run_id,
-                            plan_revision=candidate_revision,
-                            step_kind="tool_call",
-                            tool_name=call.name,
-                            payload={
-                                "tool_call_id": call.id,
-                                "name": call.name,
-                                "arguments_raw": arguments_raw,
-                                "error_code": "LIMIT_TOOL_CALLS",
-                            },
-                            status="rejected",
+                for call in calls:
+                    arguments_raw = call.arguments if isinstance(call.arguments, str) else canonical_json(call.arguments)
+                    is_read_tool = call.name in READ_ONLY_TOOLS
+                    if is_read_tool:
+                        if tools_used >= self.max_tool_calls:
+                            self.tasks.add_step(
+                                task_id,
+                                run_id=run_id,
+                                plan_revision=candidate_revision,
+                                step_kind="tool_call",
+                                tool_name=call.name,
+                                payload={
+                                    "tool_call_id": call.id,
+                                    "name": call.name,
+                                    "arguments_raw": arguments_raw,
+                                    "error_code": "LIMIT_TOOL_CALLS",
+                                },
+                                status="rejected",
+                            )
+                            return self._fail(task_id, "LIMIT_TOOL_CALLS")
+                        repeat_key = (call.name, _canonical_args_for_repeat(arguments_raw))
+                        if repeat_counts[repeat_key] >= 2:
+                            self.tasks.add_step(
+                                task_id,
+                                run_id=run_id,
+                                plan_revision=candidate_revision,
+                                step_kind="tool_call",
+                                tool_name=call.name,
+                                payload={
+                                    "tool_call_id": call.id,
+                                    "name": call.name,
+                                    "arguments_raw": arguments_raw,
+                                    "error_code": "LOOP_DETECTED",
+                                },
+                                status="rejected",
+                            )
+                            return self._fail(task_id, "LOOP_DETECTED")
+                        repeat_counts[repeat_key] += 1
+                        tools_used += 1
+                        progress(
+                            "检查文件",
+                            f"正在调用只读工具 {call.name}",
+                            {"tool": call.name, "tools_used": tools_used},
                         )
-                        return self._fail(task_id, "LIMIT_TOOL_CALLS")
-                    repeat_key = (call.name, _canonical_args_for_repeat(arguments_raw))
-                    if repeat_counts[repeat_key] >= 2:
-                        self.tasks.add_step(
-                            task_id,
-                            run_id=run_id,
-                            plan_revision=candidate_revision,
-                            step_kind="tool_call",
-                            tool_name=call.name,
-                            payload={
-                                "tool_call_id": call.id,
-                                "name": call.name,
-                                "arguments_raw": arguments_raw,
-                                "error_code": "LOOP_DETECTED",
-                            },
-                            status="rejected",
-                        )
-                        return self._fail(task_id, "LOOP_DETECTED")
-                    repeat_counts[repeat_key] += 1
-                    tools_used += 1
-                    progress(
-                        "检查文件",
-                        f"正在调用只读工具 {call.name}",
-                        {"tool": call.name, "tools_used": tools_used},
-                    )
-                elif call.name == "submit_plan":
-                    progress("拟定计划", "正在校验结构化计划", {"tool": call.name})
-                elif call.name == "ask_user":
-                    progress("整理问题", "正在整理需要你确认的关键问题", {"tool": call.name})
-                else:
-                    progress("判断范围", "正在判断要求是否属于课件整理", {"tool": call.name})
+                    elif call.name == "submit_plan":
+                        progress("拟定计划", "正在校验结构化计划", {"tool": call.name})
+                    elif call.name == "ask_user":
+                        progress("整理问题", "正在整理需要你确认的关键问题", {"tool": call.name})
+                    else:
+                        progress("判断范围", "正在判断要求是否属于课件整理", {"tool": call.name})
 
-                try:
-                    execution = self.tool_gateway.execute(session, call.name, arguments_raw)
-                except ToolRejectedError as exc:
-                    invalid_count += 1
-                    last_invalid_code = exc.code
-                    payload_error = {
-                        "code": exc.code,
-                        "message": exc.message,
-                        "details": exc.details,
-                    }
-                    self.tasks.add_step(
-                        task_id,
-                        run_id=run_id,
-                        plan_revision=candidate_revision,
-                        step_kind="tool_call",
-                        tool_name=call.name,
-                        payload={
-                            "tool_call_id": call.id,
-                            "name": call.name,
-                            "arguments_raw": arguments_raw,
-                            "error_code": exc.code,
+                    try:
+                        execution = self.tool_gateway.execute(session, call.name, arguments_raw)
+                    except ToolRejectedError as exc:
+                        invalid_count += 1
+                        last_invalid_code = exc.code
+                        payload_error = {
+                            "code": exc.code,
                             "message": exc.message,
-                        },
-                        status="rejected",
-                    )
-                    self.tasks.add_step(
-                        task_id,
-                        run_id=run_id,
-                        plan_revision=candidate_revision,
-                        step_kind="tool_result",
-                        tool_name=call.name,
-                        payload={"tool_call_id": call.id, "name": call.name, "error": payload_error},
-                        status="rejected",
-                    )
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": call.id,
-                            "content": canonical_json({"ok": False, "error": payload_error}),
+                            "details": exc.details,
                         }
-                    )
-                    if invalid_count >= self.max_invalid_outputs:
-                        if last_invalid_code in {"PLAN_TOO_LARGE"}:
-                            return self._fail(task_id, "PLAN_TOO_LARGE")
-                        if last_invalid_code in {"PLAN_SCHEMA_INVALID"}:
-                            return self._fail(task_id, "PLAN_INVALID")
-                        return self._fail(task_id, "INVALID_MODEL_OUTPUT")
-                    continue
+                        self.tasks.add_step(
+                            task_id,
+                            run_id=run_id,
+                            plan_revision=candidate_revision,
+                            step_kind="tool_call",
+                            tool_name=call.name,
+                            payload={
+                                "tool_call_id": call.id,
+                                "name": call.name,
+                                "arguments_raw": arguments_raw,
+                                "error_code": exc.code,
+                                "message": exc.message,
+                            },
+                            status="rejected",
+                        )
+                        self.tasks.add_step(
+                            task_id,
+                            run_id=run_id,
+                            plan_revision=candidate_revision,
+                            step_kind="tool_result",
+                            tool_name=call.name,
+                            payload={"tool_call_id": call.id, "name": call.name, "error": payload_error},
+                            status="rejected",
+                        )
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": call.id,
+                                "content": canonical_json({"ok": False, "error": payload_error}),
+                            }
+                        )
+                        if invalid_count >= self.max_invalid_outputs:
+                            if last_invalid_code in {"PLAN_TOO_LARGE"}:
+                                return self._fail(task_id, "PLAN_TOO_LARGE")
+                            if last_invalid_code in {"PLAN_SCHEMA_INVALID"}:
+                                return self._fail(task_id, "PLAN_INVALID")
+                            return self._fail(task_id, "INVALID_MODEL_OUTPUT")
+                        continue
 
-                if execution.is_control:
+                    if execution.is_control:
+                        self.tasks.add_step(
+                            task_id,
+                            run_id=run_id,
+                            plan_revision=candidate_revision,
+                            step_kind="tool_call",
+                            tool_name=call.name,
+                            payload={
+                                "tool_call_id": call.id,
+                                "name": call.name,
+                                "arguments_raw": arguments_raw,
+                            },
+                            status="ok",
+                        )
+                        if execution.tool_name == "ask_user":
+                            payload = execution.payload
+                            lines = []
+                            for index, question in enumerate(payload["questions"], start=1):
+                                lines.append(f"{index}. {question['question']}")
+                                for option in question.get("options", []):
+                                    lines.append(f"   - {option}")
+                            content = "\n".join(lines)
+                            self.tasks.add_step(
+                                task_id,
+                                run_id=run_id,
+                                plan_revision=candidate_revision,
+                                step_kind="tool_result",
+                                tool_name="ask_user",
+                                payload={
+                                    "tool_call_id": call.id,
+                                    "name": "ask_user",
+                                    "result": {"acknowledged": True, "status": "waiting_for_user"},
+                                },
+                                status="ok",
+                            )
+                            self.tasks.add_message(
+                                task_id,
+                                "assistant",
+                                "question",
+                                content,
+                                {"questions": payload["questions"]},
+                            )
+                            updated = self.tasks.set_status(
+                                task_id,
+                                "needs_input",
+                                result={
+                                    "active_revision": candidate_revision,
+                                    "questions": payload["questions"],
+                                    "file_changes": 0,
+                                },
+                                finished=False,
+                                clear_active=False,
+                            )
+                            progress("等待回答", "有几个关键问题需要你确认", {"questions": len(payload["questions"])})
+                            return updated
+
+                        if execution.tool_name == "reply_to_user":
+                            message = str(execution.payload.get("message") or "").strip()
+                            self.tasks.add_step(
+                                task_id,
+                                run_id=run_id,
+                                plan_revision=candidate_revision,
+                                step_kind="tool_result",
+                                tool_name="reply_to_user",
+                                payload={
+                                    "tool_call_id": call.id,
+                                    "name": "reply_to_user",
+                                    "result": {"acknowledged": True, "delivered": bool(message)},
+                                },
+                                status="ok",
+                            )
+                            progress("已回复", "已给出答复", {"chat_answer": True})
+                            return self._finish_chat(
+                                task_id, message, run_id=run_id, candidate_revision=candidate_revision
+                            )
+
+                        if execution.tool_name == "report_out_of_scope":
+                            explanation = str(execution.payload["explanation"]).strip()
+                            self.tasks.add_step(
+                                task_id,
+                                run_id=run_id,
+                                plan_revision=candidate_revision,
+                                step_kind="tool_result",
+                                tool_name="report_out_of_scope",
+                                payload={
+                                    "tool_call_id": call.id,
+                                    "name": "report_out_of_scope",
+                                    "result": {"acknowledged": True, "stopped": True},
+                                },
+                                status="ok",
+                            )
+                            self.tasks.add_message(
+                                task_id,
+                                "assistant",
+                                "text",
+                                explanation,
+                                {"out_of_scope": True},
+                            )
+                            updated = self.tasks.set_status(
+                                task_id,
+                                "cancelled",
+                                error_code=None,
+                                result={
+                                    "out_of_scope": True,
+                                    "message": explanation,
+                                    "file_changes": 0,
+                                },
+                                finished=True,
+                                clear_active=True,
+                            )
+                            progress("超出范围", "已说明当前版本支持的能力", {"out_of_scope": True})
+                            return updated
+
+                        if execution.tool_name == "submit_plan":
+                            draft = PlanDraft.model_validate(execution.payload)
+                            try:
+                                plan = self.plan_validator.validate(
+                                    draft,
+                                    task_id=task_id,
+                                    workspace_root=workspace_root,
+                                    candidate_revision=candidate_revision,
+                                    expected_revision=candidate_revision,
+                                    session=session,
+                                    now=run_now,
+                                )
+                            except PlanValidationError as exc:
+                                invalid_count += 1
+                                last_invalid_code = "PLAN_INVALID"
+                                self.tasks.add_step(
+                                    task_id,
+                                    run_id=run_id,
+                                    plan_revision=candidate_revision,
+                                    step_kind="validation",
+                                    tool_name="submit_plan",
+                                    payload={
+                                        "tool_call_id": call.id,
+                                        "errors": exc.errors,
+                                        "invalid_output": True,
+                                    },
+                                    status="error",
+                                )
+                                error_payload = {
+                                    "code": "PLAN_INVALID",
+                                    "message": "计划未通过本地语义校验",
+                                    "errors": exc.errors,
+                                }
+                                self.tasks.add_step(
+                                    task_id,
+                                    run_id=run_id,
+                                    plan_revision=candidate_revision,
+                                    step_kind="tool_result",
+                                    tool_name="submit_plan",
+                                    payload={
+                                        "tool_call_id": call.id,
+                                        "name": "submit_plan",
+                                        "error": error_payload,
+                                    },
+                                    status="rejected",
+                                )
+                                messages.append(
+                                    {
+                                        "role": "tool",
+                                        "tool_call_id": call.id,
+                                        "content": canonical_json({"ok": False, "error": error_payload}),
+                                    }
+                                )
+                                if invalid_count >= self.max_invalid_outputs:
+                                    return self._fail(task_id, "PLAN_INVALID")
+                                continue
+
+                            self.tasks.add_step(
+                                task_id,
+                                run_id=run_id,
+                                plan_revision=candidate_revision,
+                                step_kind="tool_result",
+                                tool_name="submit_plan",
+                                payload={
+                                    "tool_call_id": call.id,
+                                    "name": "submit_plan",
+                                    "result": {
+                                        "ok": True,
+                                        "accepted": True,
+                                        "plan_revision": plan.plan_revision,
+                                        "message": "计划已通过校验并保存，等待用户查看；没有执行任何写操作。",
+                                    },
+                                },
+                                status="ok",
+                            )
+                            result_payload = {
+                                "file_changes": 0,
+                                "operations": len(plan.operations),
+                                "version_candidates": len(plan.version_candidates),
+                                "unhandled": len(plan.unhandled),
+                            }
+                            self.tasks.save_validated_plan(
+                                task_id,
+                                run_id=run_id,
+                                plan=plan,
+                                result=result_payload,
+                            )
+                            for op in plan.operations:
+                                if op.action == "archive_move" and op.course_name:
+                                    self.files.update_course_suggestion(op.file_id, op.course_name)
+                            summary = (
+                                f"已生成第 {plan.plan_revision} 版整理计划：{len(plan.operations)} 项整理动作，"
+                                f"{len(plan.unhandled)} 项未处理，{len(plan.version_candidates)} 组疑似不同版本。"
+                                "尚未执行任何文件操作；请核对并勾选，确认后才由本地执行器处理。"
+                            )
+                            self.tasks.add_message(
+                                task_id,
+                                "assistant",
+                                "plan_summary",
+                                summary,
+                                {
+                                    "plan_revision": plan.plan_revision,
+                                    "plan_digest": plan.plan_digest,
+                                },
+                            )
+                            progress(
+                                "计划已就绪",
+                                "计划已通过校验，等待你核对",
+                                {
+                                    "plan_revision": plan.plan_revision,
+                                    "operations": len(plan.operations),
+                                },
+                            )
+                            return self.tasks.get(task_id)
+
+                    # 成功执行的只读工具
                     self.tasks.add_step(
                         task_id,
                         run_id=run_id,
@@ -694,234 +992,26 @@ class AgentOrchestrator:
                         },
                         status="ok",
                     )
-                    if execution.tool_name == "ask_user":
-                        payload = execution.payload
-                        lines = []
-                        for index, question in enumerate(payload["questions"], start=1):
-                            lines.append(f"{index}. {question['question']}")
-                            for option in question.get("options", []):
-                                lines.append(f"   - {option}")
-                        content = "\n".join(lines)
-                        self.tasks.add_step(
-                            task_id,
-                            run_id=run_id,
-                            plan_revision=candidate_revision,
-                            step_kind="tool_result",
-                            tool_name="ask_user",
-                            payload={
-                                "tool_call_id": call.id,
-                                "name": "ask_user",
-                                "result": {"acknowledged": True, "status": "waiting_for_user"},
-                            },
-                            status="ok",
-                        )
-                        self.tasks.add_message(
-                            task_id,
-                            "assistant",
-                            "question",
-                            content,
-                            {"questions": payload["questions"]},
-                        )
-                        updated = self.tasks.set_status(
-                            task_id,
-                            "needs_input",
-                            result={
-                                "active_revision": candidate_revision,
-                                "questions": payload["questions"],
-                                "file_changes": 0,
-                            },
-                            finished=False,
-                            clear_active=False,
-                        )
-                        progress("等待回答", "有几个关键问题需要你确认", {"questions": len(payload["questions"])})
-                        return updated
-
-                    if execution.tool_name == "report_out_of_scope":
-                        explanation = str(execution.payload["explanation"]).strip()
-                        self.tasks.add_step(
-                            task_id,
-                            run_id=run_id,
-                            plan_revision=candidate_revision,
-                            step_kind="tool_result",
-                            tool_name="report_out_of_scope",
-                            payload={
-                                "tool_call_id": call.id,
-                                "name": "report_out_of_scope",
-                                "result": {"acknowledged": True, "stopped": True},
-                            },
-                            status="ok",
-                        )
-                        self.tasks.add_message(
-                            task_id,
-                            "assistant",
-                            "text",
-                            explanation,
-                            {"out_of_scope": True},
-                        )
-                        updated = self.tasks.set_status(
-                            task_id,
-                            "cancelled",
-                            error_code=None,
-                            result={
-                                "out_of_scope": True,
-                                "message": explanation,
-                                "file_changes": 0,
-                            },
-                            finished=True,
-                            clear_active=True,
-                        )
-                        progress("超出范围", "已说明当前版本支持的能力", {"out_of_scope": True})
-                        return updated
-
-                    if execution.tool_name == "submit_plan":
-                        draft = PlanDraft.model_validate(execution.payload)
-                        try:
-                            plan = self.plan_validator.validate(
-                                draft,
-                                task_id=task_id,
-                                workspace_root=workspace_root,
-                                candidate_revision=candidate_revision,
-                                expected_revision=candidate_revision,
-                                session=session,
-                                now=run_now,
-                            )
-                        except PlanValidationError as exc:
-                            invalid_count += 1
-                            last_invalid_code = "PLAN_INVALID"
-                            self.tasks.add_step(
-                                task_id,
-                                run_id=run_id,
-                                plan_revision=candidate_revision,
-                                step_kind="validation",
-                                tool_name="submit_plan",
-                                payload={
-                                    "tool_call_id": call.id,
-                                    "errors": exc.errors,
-                                    "invalid_output": True,
-                                },
-                                status="error",
-                            )
-                            error_payload = {
-                                "code": "PLAN_INVALID",
-                                "message": "计划未通过本地语义校验",
-                                "errors": exc.errors,
-                            }
-                            self.tasks.add_step(
-                                task_id,
-                                run_id=run_id,
-                                plan_revision=candidate_revision,
-                                step_kind="tool_result",
-                                tool_name="submit_plan",
-                                payload={
-                                    "tool_call_id": call.id,
-                                    "name": "submit_plan",
-                                    "error": error_payload,
-                                },
-                                status="rejected",
-                            )
-                            messages.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": call.id,
-                                    "content": canonical_json({"ok": False, "error": error_payload}),
-                                }
-                            )
-                            if invalid_count >= self.max_invalid_outputs:
-                                return self._fail(task_id, "PLAN_INVALID")
-                            continue
-
-                        self.tasks.add_step(
-                            task_id,
-                            run_id=run_id,
-                            plan_revision=candidate_revision,
-                            step_kind="tool_result",
-                            tool_name="submit_plan",
-                            payload={
-                                "tool_call_id": call.id,
-                                "name": "submit_plan",
-                                "result": {
-                                    "ok": True,
-                                    "accepted": True,
-                                    "plan_revision": plan.plan_revision,
-                                    "message": "计划已通过校验并保存，等待用户查看；没有执行任何写操作。",
-                                },
-                            },
-                            status="ok",
-                        )
-                        result_payload = {
-                            "file_changes": 0,
-                            "operations": len(plan.operations),
-                            "version_candidates": len(plan.version_candidates),
-                            "unhandled": len(plan.unhandled),
+                    self.tasks.add_step(
+                        task_id,
+                        run_id=run_id,
+                        plan_revision=candidate_revision,
+                        step_kind="tool_result",
+                        tool_name=call.name,
+                        payload={
+                            "tool_call_id": call.id,
+                            "name": call.name,
+                            "result": execution.payload,
+                        },
+                        status="ok",
+                    )
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call.id,
+                            "content": canonical_json({"ok": True, "result": execution.payload}),
                         }
-                        self.tasks.save_validated_plan(
-                            task_id,
-                            run_id=run_id,
-                            plan=plan,
-                            result=result_payload,
-                        )
-                        for op in plan.operations:
-                            if op.action == "archive_move" and op.course_name:
-                                self.files.update_course_suggestion(op.file_id, op.course_name)
-                        summary = (
-                            f"已生成第 {plan.plan_revision} 版整理计划：{len(plan.operations)} 项整理动作，"
-                            f"{len(plan.unhandled)} 项未处理，{len(plan.version_candidates)} 组疑似不同版本。"
-                            "尚未执行任何文件操作；请核对并勾选，确认后才由本地执行器处理。"
-                        )
-                        self.tasks.add_message(
-                            task_id,
-                            "assistant",
-                            "plan_summary",
-                            summary,
-                            {
-                                "plan_revision": plan.plan_revision,
-                                "plan_digest": plan.plan_digest,
-                            },
-                        )
-                        progress(
-                            "计划已就绪",
-                            "计划已通过校验，等待你核对",
-                            {
-                                "plan_revision": plan.plan_revision,
-                                "operations": len(plan.operations),
-                            },
-                        )
-                        return self.tasks.get(task_id)
-
-                # 成功执行的只读工具
-                self.tasks.add_step(
-                    task_id,
-                    run_id=run_id,
-                    plan_revision=candidate_revision,
-                    step_kind="tool_call",
-                    tool_name=call.name,
-                    payload={
-                        "tool_call_id": call.id,
-                        "name": call.name,
-                        "arguments_raw": arguments_raw,
-                    },
-                    status="ok",
-                )
-                self.tasks.add_step(
-                    task_id,
-                    run_id=run_id,
-                    plan_revision=candidate_revision,
-                    step_kind="tool_result",
-                    tool_name=call.name,
-                    payload={
-                        "tool_call_id": call.id,
-                        "name": call.name,
-                        "result": execution.payload,
-                    },
-                    status="ok",
-                )
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": call.id,
-                        "content": canonical_json({"ok": True, "result": execution.payload}),
-                    }
-                )
+                    )
         except AppError as exc:
             logger.warning("orchestrator app error code=%s", exc.code)
             return self._fail(task_id, exc.code, exc.message)
@@ -952,6 +1042,124 @@ class AgentOrchestrator:
             ):
                 count += 1
         return count
+
+    def _finish_chat(
+        self,
+        task_id: str,
+        content: str,
+        *,
+        run_id: str | None = None,
+        candidate_revision: int | None = None,
+        limit_reached: bool = False,
+    ) -> TaskRecord:
+        """以自然语言答复结束这一轮对话；不执行任何文件操作，任务可继续追问。"""
+        del run_id, candidate_revision
+        text = (content or "").strip() or "（模型没有返回内容）"
+        payload: dict[str, Any] = {"chat_answer": True, "limit_reached": limit_reached}
+        if not limit_reached and _UNVERIFIED_CHANGE_PATTERN.search(text):
+            text = (
+                "说明：本轮对话没有改动任何文件；文件改动必须先由我提交计划、"
+                "你在预览中勾选确认后才会执行。\n\n" + text
+            )
+            payload["unverified_claims"] = True
+        self.tasks.add_message(task_id, "assistant", "chat", text, payload)
+        return self.tasks.set_status(
+            task_id,
+            "completed",
+            error_code=None,
+            result={
+                "kind": "chat",
+                "message": text,
+                "file_changes": 0,
+                "limit_reached": limit_reached,
+            },
+            finished=True,
+            clear_active=True,
+        )
+
+    def _build_chat_messages(
+        self,
+        *,
+        task: TaskRecord,
+        workspace_display_name: str,
+        candidate_revision: int,
+        previous_plan,
+        now: datetime,
+    ) -> list[dict[str, Any]]:
+        """多轮对话的完整上下文：按时间合并消息、工具调用与工具结果（仅保留成功证据）。"""
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": SYSTEM_POLICY},
+            {
+                "role": "system",
+                "content": build_runtime_context(
+                    now=now,
+                    workspace_display_name=workspace_display_name,
+                    candidate_revision=candidate_revision,
+                    previous_plan=previous_plan,
+                ),
+            },
+        ]
+        events: list[tuple[str, int, int, str, Any]] = []
+        for message in self.tasks.list_messages(task.id):
+            payload = _safe_json_object(message.payload_json)
+            if message.role == "user":
+                rank = 3
+            elif message.role == "assistant":
+                if (
+                    payload.get("is_error")
+                    or payload.get("is_cancel")
+                    or message.kind not in {"chat", "text", "question", "plan_summary", "report"}
+                ):
+                    continue
+                rank = 2
+            else:
+                continue
+            events.append((message.created_at or "", rank, message.id, "message", message))
+        for step in self.tasks.list_steps(task.id):
+            if step.status != "ok":
+                continue
+            if step.step_kind == "model_response":
+                payload = self._payload(step)
+                if payload.get("tool_calls"):
+                    events.append((step.created_at or "", 0, step.id, "model_response", step))
+            elif step.step_kind == "tool_result":
+                events.append((step.created_at or "", 1, step.id, "tool_result", step))
+        events.sort(key=lambda item: (item[0], item[1], item[2]))
+        sliced = events[-90:]
+        while sliced and sliced[0][3] == "tool_result":
+            sliced.pop(0)
+        for _, _, _, kind, item in sliced:
+            if kind == "message":
+                messages.append({"role": item.role, "content": item.content})
+            elif kind == "model_response":
+                payload = self._payload(item)
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": payload.get("content") or None,
+                        "tool_calls": [
+                            {
+                                "id": call["id"],
+                                "type": "function",
+                                "function": {
+                                    "name": call["name"],
+                                    "arguments": call.get("arguments", "{}"),
+                                },
+                            }
+                            for call in payload.get("tool_calls") or []
+                        ],
+                    }
+                )
+            else:
+                payload = self._payload(item)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": payload.get("tool_call_id", "unknown"),
+                        "content": canonical_json({"ok": True, "result": payload.get("result")}),
+                    }
+                )
+        return messages
 
     def _build_messages(
         self,

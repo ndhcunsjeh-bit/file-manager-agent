@@ -95,6 +95,7 @@ class ReadOnlyTable(QTableWidget):
 class PlanView(QWidget):
     confirm_requested = Signal(list)
     selection_changed = Signal(int, int)
+    action_requested = Signal(dict)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -132,7 +133,7 @@ class PlanView(QWidget):
         card = Card()
         card.body.setAlignment(Qt.AlignCenter)
         card.body.setContentsMargins(32, 48, 32, 48)
-        mark = Badge("计划预览", "green")
+        mark = Badge("计划预览", "brand")
         mark.setParent(card)
         title = _label("计划会显示在这里", "CardTitle")
         title.setAlignment(Qt.AlignCenter)
@@ -153,7 +154,14 @@ class PlanView(QWidget):
         self.content.addWidget(card)
         self.content.addStretch(1)
 
-    def render_plan(self, plan: ValidatedPlan, *, selectable: bool = False) -> None:
+    def render_plan(
+        self,
+        plan: ValidatedPlan,
+        *,
+        selectable: bool = False,
+        suggestions: list[dict] | None = None,
+        suggestion_labels: dict[str, str] | None = None,
+    ) -> None:
         self._plan = plan
         self._selectable = selectable
         self._op_items = {}
@@ -237,6 +245,7 @@ class PlanView(QWidget):
         self.content.addWidget(_label("整理动作", "PageTitle"))
         archive_ops = [op for op in plan.operations if op.action == "archive_move"]
         quarantine_ops = [op for op in plan.operations if op.action == "quarantine_duplicate"]
+        delete_ops = [op for op in plan.operations if op.action == "delete_to_quarantine"]
         if not plan.operations:
             empty = Card()
             empty.body.addWidget(_label("这份计划没有需要移动或隔离的动作。", "CardTitle"))
@@ -251,12 +260,14 @@ class PlanView(QWidget):
                 self.content.addWidget(self._archive_group(course_name, operations))
         if quarantine_ops:
             self.content.addWidget(self._quarantine_group(quarantine_ops))
+        if delete_ops:
+            self.content.addWidget(self._delete_group(delete_ops))
 
         if plan.version_candidates:
             self.content.addWidget(_label("疑似不同版本提醒", "PageTitle"))
             for group in plan.version_candidates:
                 card = Card(object_name="PlanCard")
-                card.setStyleSheet("QFrame#PlanCard { background: #FFF8EA; border-color: #E8C999; }")
+                card.setStyleSheet("QFrame#PlanCard { background: #3A2F1B; border-color: #6B5636; }")
                 title_row = QHBoxLayout()
                 title_row.addWidget(_label(group.normalized_name, "CardTitle"), 1)
                 title_row.addWidget(Badge(f".{group.extension} · 仅提醒", "amber"))
@@ -278,6 +289,37 @@ class PlanView(QWidget):
             table.fit_columns([320], stretch_last=True)
             card.body.addWidget(table)
             self.content.addWidget(card)
+
+        if suggestions:
+            self.content.addWidget(_label("模型建议的工具箱动作", "PageTitle"))
+            self.content.addWidget(
+                Banner(
+                    "这些动作不会随计划一起执行；模型只能建议，需要你在下面逐项确认后由本地执行，全程写入审计日志。",
+                    "info",
+                )
+            )
+            for item in suggestions:
+                card = Card(object_name="PlanCard")
+                head = QHBoxLayout()
+                title = str((suggestion_labels or {}).get(item.get("kind"), item.get("kind")))
+                head.addWidget(_label(title, "CardTitle"), 1)
+                risk = str(item.get("risk") or "medium")
+                head.addWidget(Badge({"low": "低风险", "medium": "中风险", "high": "高风险"}.get(risk, risk),
+                                     {"low": "success", "medium": "amber", "high": "error"}.get(risk, "neutral")))
+                card.body.addLayout(head)
+                if item.get("reason"):
+                    card.body.addWidget(_label(str(item["reason"]), "Subtle"))
+                params = item.get("params") or {}
+                if params:
+                    params_label = _label("参数：" + ", ".join(str(key) + "=" + str(value) for key, value in list(params.items())[:8]), "Mono")
+                    params_label.setWordWrap(True)
+                    card.body.addWidget(params_label)
+                button = QPushButton("预览并执行…")
+                button.setObjectName("SecondaryButton")
+                button.setCursor(Qt.PointingHandCursor)
+                button.clicked.connect(lambda checked=False, payload=dict(item): self.action_requested.emit(payload))
+                card.body.addWidget(button, 0, Qt.AlignLeft)
+                self.content.addWidget(card)
 
         if selectable:
             self.content.addWidget(self._confirm_card(len(plan.operations)))
@@ -325,7 +367,7 @@ class PlanView(QWidget):
     def _confirm_card(self, total: int) -> QWidget:
         card = Card(object_name="PlanCard")
         card.setStyleSheet(
-            "QFrame#PlanCard { background: #FFF8EA; border: 1px solid #E8C999; }"
+            "QFrame#PlanCard { background: #3A2F1B; border: 1px solid #6B5636; }"
         )
         card.body.addWidget(_label("确认并执行", "SectionTitle"))
         self.selection_label = _label("")
@@ -392,7 +434,7 @@ class PlanView(QWidget):
         card = Card(object_name="PlanCard")
         row = QHBoxLayout()
         row.addWidget(_label(course_name, "CardTitle"), 1)
-        row.addWidget(Badge(f"{len(operations)} 项归档", "green"))
+        row.addWidget(Badge(f"{len(operations)} 项归档", "brand"))
         card.body.addLayout(row)
         if self._selectable:
             table = ReadOnlyTable(["选择", "顺序", "动作", "文件", "原位置", "归档去向", "依据"])
@@ -460,6 +502,49 @@ class PlanView(QWidget):
                 table.append_row(row_values)
         table.fit_columns(
             [48, 52, 86, 190, 240, 280] if self._selectable else [52, 86, 190, 240, 280],
+            stretch_last=True,
+        )
+        self._attach_table(table)
+        card.body.addWidget(table)
+        return card
+
+    def _delete_group(self, operations: list[PlanOperation]) -> QWidget:
+        card = Card(object_name="PlanCard")
+        card.setStyleSheet("QFrame#PlanCard { background: #3A2224; border-color: #6B3A3D; }")
+        row = QHBoxLayout()
+        row.addWidget(_label("删除到隔离区（可恢复）", "CardTitle"), 1)
+        row.addWidget(Badge(f"{len(operations)} 项删除", "error"))
+        card.body.addLayout(row)
+        card.body.addWidget(
+            _label(
+                "删除不会永久抹掉文件：勾选确认后，文件会被移入隔离区 .file_manager/quarantine/<任务>/<原路径>，"
+                "可在“隔离区”页逐项恢复到原位置；不勾选的项不会改动。",
+                "Subtle",
+            )
+        )
+        if self._selectable:
+            table = ReadOnlyTable(["选择", "顺序", "动作", "文件", "原位置", "隔离去向（可恢复）", "删除依据"])
+        else:
+            table = ReadOnlyTable(["顺序", "动作", "文件", "原位置", "隔离去向（可恢复）", "删除依据"])
+        for op in operations:
+            filename = op.source_rel_path.rsplit("/", 1)[-1]
+            row_values = [
+                str(op.sequence_no),
+                "删除（移入隔离区）",
+                filename,
+                op.source_rel_path,
+                op.target_rel_path,
+                op.reason,
+            ]
+            if self._selectable:
+                row = table.append_row(
+                    ["", *row_values], checkable=True, user_data=op.id, checked=True
+                )
+                self._op_items[op.id] = table.item(row, 0)
+            else:
+                table.append_row(row_values)
+        table.fit_columns(
+            [48, 60, 118, 190, 240, 250] if self._selectable else [60, 118, 190, 240, 250],
             stretch_last=True,
         )
         self._attach_table(table)

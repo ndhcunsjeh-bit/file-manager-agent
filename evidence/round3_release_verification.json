@@ -1,0 +1,128 @@
+{
+  "schema_version": "round3-release-verification-v1",
+  "verified_at": "2026-12-19T21:37:44+08:00",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "machine": "AMD64",
+  "installer": {
+    "path": "release/FileManager-1.0.0-Setup.exe",
+    "size_bytes": 42713593,
+    "size_mb": 40.73,
+    "sha256": "6C5C3CD4FFAF6B9924EABAB55C7EA6721624145B639F06A9CE22A1A20C0B80CD",
+    "authenticode_status": "NotSigned",
+    "per_user_install": true,
+    "privileges_required": "lowest",
+    "inno_setup_version": "6.7.4",
+    "pyinstaller_version": "6.22.3"
+  },
+  "standalone": {
+    "path": "dist/FileManager/FileManager.exe",
+    "size_bytes": 10962178,
+    "sha256": "3359F36CE6A5353534C3BC265B71CB9643AC2AD28BEC20AA7BB374191FF2C1CB",
+    "authenticode_status": "NotSigned"
+  },
+  "bundle_scan": {
+    "ok": true,
+    "file_count": 240,
+    "total_bytes": 116690769,
+    "total_mb": 111.28,
+    "forbidden_names": [],
+    "secret_hits": {},
+    "scanned_patterns": [
+      "aws_access_key",
+      "github_token",
+      "known_test_placeholder",
+      "private_key"
+    ],
+    "excluded_from_bundle": [
+      "tests",
+      "evaluation",
+      "evidence",
+      ".venv",
+      ".build_tools",
+      "source maps"
+    ]
+  },
+  "install_verify": {
+    "ok": true,
+    "steps": {
+      "install": {
+        "exit_code": 0,
+        "installed_exe": true,
+        "uninstaller": true,
+        "installer_size_matches_dist": true,
+        "log_clean": true
+      },
+      "installed_self_check": {
+        "exit_code": 0,
+        "ok": true,
+        "frozen": true,
+        "version": "1.0.0",
+        "executable": "%VERIFY_TEMP%\\Installed App\\FileManager.exe",
+        "qt": {
+          "ok": true,
+          "version": "6.12.1",
+          "platform": "offscreen",
+          "widgets": true
+        },
+        "document_parsers": {
+          "ok": true,
+          "status_by_extension": {
+            "docx": {
+              "parsed": 15
+            },
+            "pdf": {
+              "parsed": 3,
+              "failed": 1,
+              "empty": 1
+            },
+            "pptx": {
+              "parsed": 2,
+              "failed": 1
+            }
+          }
+        },
+        "demo_scan": {
+          "ok": true,
+          "supported_files": 23,
+          "directories_seen": 7,
+          "files_seen": 33,
+          "scan_elapsed_ms": 4.07
+        },
+        "elapsed_ms": 2513.55,
+        "error": null
+      },
+      "installed_gui_launch": {
+        "ok": true,
+        "visible_window": true,
+        "window_title": "文件管理器 · 课件整理 Agent - 文件管理器",
+        "startup_to_visible_window_ms": 1280.7,
+        "exit_code": 0,
+        "database_created": true,
+        "log_created": true
+      },
+      "reinstall_over_existing": {
+        "exit_code": 0,
+        "installed_exe": true,
+        "log_clean": true,
+        "workspace_archive_preserved": true,
+        "workspace_quarantine_preserved": true,
+        "app_data_preserved": true
+      },
+      "uninstall": {
+        "exit_code": 0,
+        "program_exe_removed": true,
+        "start_menu_shortcut_removed": true,
+        "workspace_archive_preserved": true,
+        "workspace_quarantine_preserved": true,
+        "app_data_preserved": true,
+        "marker_sha256": {
+          "archive": "3CFDD42DBB9AA0600313A78CDAE94DC095F38B6097425BF7840D542C0E4A81DB",
+          "quarantine": "4AF468EDACF3969553ED0AA52443AFA5767BD5B2DC1E6F1C80A5BC95695E0019",
+          "app_data": "916978FD14D277C419F3E67797E5D609F3F0F89479DCF40CDA8154AC23C6238D"
+        }
+      }
+    }
+  },
+  "ok": true,
+  "scope_note": "安装验证在临时目录和隔离应用数据目录完成；未读取或修改真实用户工作区。安装包来自本机 PyInstaller + Inno Setup 构建，不代表已完成另一台干净电脑或真实用户试用。"
+}

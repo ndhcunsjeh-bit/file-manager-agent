@@ -1270,8 +1270,12 @@ class ExecutionService:
                 {
                     "id": op.id,
                     "sequence_no": op.sequence_no,
-                    "action": "archive_move" if op.op_type == "archive_move" else "quarantine",
-                    "action_label": "归档移动" if op.op_type == "archive_move" else "隔离重复副本",
+                    "action": "archive_move" if op.op_type == "archive_move" else (
+                        "delete_to_quarantine" if plan_op is not None and plan_op.action == "delete_to_quarantine" else "quarantine"
+                    ),
+                    "action_label": "归档移动" if op.op_type == "archive_move" else (
+                        "删除（移入隔离区）" if plan_op is not None and plan_op.action == "delete_to_quarantine" else "隔离重复副本"
+                    ),
                     "status": op.status,
                     "status_label": _operation_status_label(op.status, op.error_code),
                     "from_rel_path": op.from_rel_path,

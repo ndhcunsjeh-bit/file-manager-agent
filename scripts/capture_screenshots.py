@@ -192,7 +192,7 @@ def make_script():
 def main() -> None:
     out_dir = Path(__file__).resolve().parents[1] / "evidence" / "screenshots"
     out_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="file_manager_ui_evidence_") as temp:
+    with tempfile.TemporaryDirectory(prefix="file_manager_ui_evidence_", ignore_cleanup_errors=True) as temp:
         temp_root = Path(temp)
         app_data = temp_root / "appdata"
         db_path = app_data / "data" / "evidence.db"
@@ -316,7 +316,7 @@ def main() -> None:
         for _ in range(4):
             app.processEvents()
         window.grab().save(str(out_dir / "06_settings_ai.png"))
-        window.settings_page.tabs.setCurrentIndex(2)
+        window.settings_page.set_section(3)
         for _ in range(4):
             app.processEvents()
         window.grab().save(str(out_dir / "06b_settings_privacy.png"))

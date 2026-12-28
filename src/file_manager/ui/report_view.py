@@ -15,7 +15,7 @@ from file_manager.ui.widgets import Banner, Badge, Card, StatCard, clear_layout,
 
 
 OUTCOME_TONES = {
-    "completed": "green",
+    "completed": "brand",
     "partially_completed": "amber",
     "failed": "error",
     "stopped": "neutral",
@@ -140,7 +140,7 @@ class ReportView(QWidget):
                 "成功执行",
                 str(counts.get("succeeded", 0)),
                 f"当前留在整理位置 {counts.get('executed_now', 0)} 项 · 已恢复 {counts.get('reverted', 0)} 项",
-                tone="green",
+                tone="brand",
             ),
             0,
             0,
